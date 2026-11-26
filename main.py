@@ -194,7 +194,10 @@ class HuajiPlugin(Star):
             if len(result) > 15000:
                 result = "结果超过单次回复上限，请缩小查询范围或提高工单查询起始日期。"
             for offset in range(0, len(result), 3000):
-                await event.send(event.plain_result(result[offset : offset + 3000]))
+                reply = event.plain_result(result[offset : offset + 3000])
+                if command in {"next", "schedule"}:
+                    reply.use_markdown(False)
+                await event.send(reply)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - isolate third-party provider failures

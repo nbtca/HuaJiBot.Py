@@ -95,6 +95,26 @@ async def check():
         await plugin.on_command(e)
         e.send.assert_not_awaited()
         assert context.llm_generate.await_count == 1
+
+        from astrbot.api.event import AstrMessageEvent
+
+        calendar_text = "学习会\nhttps://meeting.tencent.com/dm/example"
+        for command, args, kwargs in (
+            ("最近日程", (30,), {"only_next": True}),
+            ("日程", (7,), {}),
+        ):
+            e = event(command, command)
+            e.plain_result = AstrMessageEvent.plain_result.__get__(e)
+            with patch.object(
+                plugin.services, "calendar", AsyncMock(return_value=calendar_text)
+            ) as calendar:
+                await plugin.on_command(e)
+            calendar.assert_awaited_once_with(*args, **kwargs)
+            e.send.assert_awaited_once()
+            reply = e.send.await_args.args[0]
+            assert reply.use_markdown_ is False
+            assert reply.get_plain_text() == calendar_text
+
         from PIL import Image
 
         image = plugin.runtime.card_directory / "smoke.png"
