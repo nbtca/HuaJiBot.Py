@@ -14,8 +14,9 @@ from state import State
         ("日程", ("schedule", "")),
         ("日程 -1", ("schedule", "-1")),
         ("/schedule 2", ("schedule", "2")),
-        ("hj 工单", ("tickets", "")),
-        ("滑稽 查询", ("mc", "")),
+        ("/工单", ("tickets", "")),
+        ("查询", ("mc", "")),
+        ("帮助", ("help", "")),
         ("公告 多词 公告内容", ("announce", "多词 公告内容")),
         ("日程\t2", ("schedule", "2")),
         ("ai hello world", ("ai", "hello world")),
@@ -36,6 +37,11 @@ def test_commands(text, result):
         "问候",
         "aichat",
         "这是 ai 问题",
+        "hj 工单",
+        "滑稽 查询",
+        "滑稽帮助",
+        "hj",
+        "滑稽",
     ],
 )
 def test_chat_does_not_trigger(text):

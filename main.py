@@ -14,18 +14,27 @@ from .routing import PATTERN, Gate, parse_command
 from .runtime import Runtime
 from .services import TZ, Services
 
-HELP = """滑稽社团助手 v0.6.0
-事件 [加入|聊天|死亡|进度] [开|关]：查看／管理游戏事件
-总结 [今天|昨天|前天]：默认昨天，需开启记录
-日程 [周数] / schedule [周数]：默认未来一周，支持过去周数
-最近日程 / next：未来 30 天最近一项
-工单 / tickets：进行中的维修工单
-查询 / mc：Minecraft 在线状态
-公告 内容：管理员发布本群公告
-问 问题 / ai 问题：调用当前会话模型
-状态：查看插件状态
-可直接发送，也可加 / 或 hj 前缀。普通聊天中包含这些词不会触发。
-无需 @ 的前提是 QQ 平台向机器人下发普通群消息。"""
+HELP = """【日常查询】
+• 日程 [周数] (schedule)：查看社团日程，默认未来 1 周，负数查过去
+• 最近日程 (next)：查看未来 30 天内最近一项日程
+• 工单 (tickets)：查看进行中的维修工单
+• 总结 [今天|昨天|前天] (summary)：生成群聊总结，默认昨天
+• 问 <问题> / ai <问题>：向 AI 提问
+
+【管理与其他】
+• 公告 <内容> (announce)：发布本群文本公告（仅管理员）
+• 状态 (status)：查看插件运行状态
+• 帮助 (help)：查看本帮助
+
+直接发送命令即可，也支持 / 前缀。"""
+
+MINECRAFT_HELP = """【Minecraft】
+• 查询 (mc)：查看服务器在线玩家与状态
+• 事件 (events)：查看游戏事件转发开关
+• 事件 <加入|聊天|死亡|进度> <开|关>：开关游戏事件（仅管理员）
+• 帮助 (help)：查看本帮助
+
+直接发送命令即可，也支持 / 前缀。"""
 
 
 class HuajiPlugin(Star):
@@ -209,9 +218,20 @@ class HuajiPlugin(Star):
         finally:
             self.gate.leave(origin)
 
+    def minecraft_rules(self, origin):
+        return [
+            r
+            for c in self.config.get("minecraft_clients", [])
+            for r in c.get("groups", [])
+            if r.get("session") == origin
+        ]
+
+    def help_text(self, origin):
+        return MINECRAFT_HELP if self.minecraft_rules(origin) else HELP
+
     async def dispatch(self, command, argument, event):
         if command == "help":
-            return HELP
+            return self.help_text(event.unified_msg_origin)
         if command == "status":
             return "滑稽插件 v0.6.0\n命令关键词触发；随机回复关闭\n通知队列：" + str(
                 self.runtime.store.counts() if self.runtime else {}
@@ -281,7 +301,7 @@ class HuajiPlugin(Star):
                 system_prompt=self.config.get("ai_system_prompt", "请用简洁中文回答。"),
             )
             return reply.completion_text or "模型未返回文本。"
-        return HELP
+        return self.help_text(event.unified_msg_origin)
 
     def events(self, argument, event):
         types = {
@@ -291,12 +311,7 @@ class HuajiPlugin(Star):
             "进度": "PlayerAchievement",
         }
         origin = event.unified_msg_origin
-        rules = [
-            r
-            for c in self.config["minecraft_clients"]
-            for r in c.get("groups", [])
-            if r.get("session") == origin
-        ]
+        rules = self.minecraft_rules(origin)
         if not rules:
             return "本群未配置游戏消息桥接。"
         disabled = self.runtime.disabled_events(rules[0])

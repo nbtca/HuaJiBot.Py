@@ -10,7 +10,6 @@ ALIASES = {
     "summary": "summary",
     "帮助": "help",
     "help": "help",
-    "滑稽帮助": "help",
     "日程": "schedule",
     "schedule": "schedule",
     "最近日程": "next",
@@ -26,9 +25,7 @@ ALIASES = {
     "ai": "ai",
     "问": "ai",
 }
-PATTERN = (
-    r"^/?(?:(?:hj|滑稽)(?:\s|$)|(?:" + "|".join(map(re.escape, ALIASES)) + r")(?:\s|$))"
-)
+PATTERN = r"^/?(?:" + "|".join(map(re.escape, ALIASES)) + r")(?:\s|$)"
 
 
 def parse_command(text):
@@ -37,11 +34,6 @@ def parse_command(text):
     if not parts:
         return None
     head, tail = parts[0], parts[1] if len(parts) > 1 else ""
-    if head in {"hj", "滑稽"}:
-        parts = tail.split(maxsplit=1)
-        head, tail = (
-            (parts[0], parts[1] if len(parts) > 1 else "") if parts else ("帮助", "")
-        )
     command = ALIASES.get(head)
     return (command, tail) if command else None
 
