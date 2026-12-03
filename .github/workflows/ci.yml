@@ -44,7 +44,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download plugin artifact
-        uses: actions/download-artifact@d3f86a106a0bac45b975a628896590db77f86d91 # v4.3.0
+        uses: actions/download-artifact@v8.0.2
         with:
           name: astrbot-plugin-huaji
           path: dist
