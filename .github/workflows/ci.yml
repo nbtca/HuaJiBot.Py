@@ -36,3 +36,75 @@ jobs:
           name: astrbot-plugin-huaji
           path: dist/astrbot_plugin_huaji-*.zip
           if-no-files-found: error
+
+  deploy:
+    name: Deploy to macmini
+    needs: test
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download plugin artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b975a628896590db77f86d91 # v4.3.0
+        with:
+          name: astrbot-plugin-huaji
+          path: dist
+
+      - name: Connect to Headscale
+        env:
+          HEADSCALE_URL: ${{ secrets.HEADSCALE_URL }}
+          HEADSCALE_AUTHKEY: ${{ secrets.HEADSCALE_AUTHKEY }}
+        run: |
+          curl -fsSL https://tailscale.com/install.sh | sh
+          sudo tailscale up \
+            --login-server="$HEADSCALE_URL" \
+            --authkey="$HEADSCALE_AUTHKEY" \
+            --hostname="gh-huaji-${GITHUB_RUN_ID}" \
+            --accept-routes=false
+
+      - name: Deploy plugin to macmini
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ZIP_FILE="$(ls dist/astrbot_plugin_huaji-*.zip | head -n 1)"
+          scp -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 \
+            "$ZIP_FILE" "${DEPLOY_USER}@${DEPLOY_HOST}:/tmp/huaji-plugin.zip"
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 \
+            "${DEPLOY_USER}@${DEPLOY_HOST}" bash -s <<'EOF'
+          set -euo pipefail
+          PLUGIN_DIR="/home/yunacelisse/stacks/huajibot-py/data/plugins/astrbot_plugin_huaji"
+          STAGE_DIR="/tmp/huaji-plugin-stage"
+          rm -rf "$STAGE_DIR"
+          unzip -oq /tmp/huaji-plugin.zip -d "$STAGE_DIR"
+          rm -f /tmp/huaji-plugin.zip
+          python3 - "$STAGE_DIR" "$PLUGIN_DIR" <<'PY'
+          import os, shutil, sys
+          from pathlib import Path
+
+          src = Path(sys.argv[1])
+          dst = Path(sys.argv[2])
+          dst.mkdir(parents=True, exist_ok=True)
+          for root, _, files in os.walk(src):
+              rel = Path(root).relative_to(src)
+              (dst / rel).mkdir(parents=True, exist_ok=True)
+              for name in files:
+                  s = Path(root) / name
+                  d = dst / rel / name
+                  if d.exists() or d.is_symlink():
+                      d.unlink()
+                  shutil.copy2(s, d)
+          PY
+          rm -rf "$STAGE_DIR"
+          docker restart huajibot-py
+          docker inspect --format '{{.State.Status}}' huajibot-py
+          EOF
+
+      - name: Disconnect from Headscale
+        if: always()
+        run: |
+          rm -f ~/.ssh/deploy_key
+          sudo tailscale logout || true
