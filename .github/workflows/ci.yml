@@ -49,38 +49,24 @@ jobs:
           name: astrbot-plugin-huaji
           path: dist
 
-      - name: Connect to Headscale
+      - name: Deploy plugin to macmini via rainyun
         env:
-          HEADSCALE_URL: ${{ secrets.HEADSCALE_URL }}
-          HEADSCALE_AUTHKEY: ${{ secrets.HEADSCALE_AUTHKEY }}
-        run: |
-          curl -fsSL https://tailscale.com/install.sh | sh
-          # Force DERP relay: macmini is behind symmetric NAT so direct UDP replies are asymmetric
-          sudo iptables -I INPUT -p udp --dport 41641 -j DROP
-          sudo iptables -I OUTPUT -p udp --sport 41641 -j DROP
-          sudo tailscale up \
-            --login-server="$HEADSCALE_URL" \
-            --authkey="$HEADSCALE_AUTHKEY" \
-            --hostname="gh-huaji-${GITHUB_RUN_ID}" \
-            --accept-routes=false
-
-      - name: Deploy plugin to macmini
-        env:
+          JUMP_HOST: ${{ secrets.JUMP_HOST }}
+          JUMP_USER: ${{ secrets.JUMP_USER }}
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
         run: |
-          tailscale status
-          ip route get "$DEPLOY_HOST" || true
-          tailscale ping --timeout=20s -c 3 "$DEPLOY_HOST" || true
-          ping -c 2 -W 3 "$DEPLOY_HOST" || true
           install -d -m 700 ~/.ssh
           printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
+          PROXY_CMD="ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 ${JUMP_USER}@${JUMP_HOST}"
           ZIP_FILE="$(ls dist/astrbot_plugin_huaji-*.zip | head -n 1)"
           scp -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new -o ConnectTimeout=30 \
+            -o "ProxyCommand=${PROXY_CMD}" \
             "$ZIP_FILE" "${DEPLOY_USER}@${DEPLOY_HOST}:/tmp/huaji-plugin.zip"
           ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new -o ConnectTimeout=30 \
+            -o "ProxyCommand=${PROXY_CMD}" \
             "${DEPLOY_USER}@${DEPLOY_HOST}" bash -s <<'EOF'
           set -euo pipefail
           PLUGIN_DIR="/home/yunacelisse/stacks/huajibot-py/data/plugins/astrbot_plugin_huaji"
@@ -110,10 +96,6 @@ jobs:
           docker inspect --format '{{.State.Status}}' huajibot-py
           EOF
 
-      - name: Disconnect from Headscale
+      - name: Cleanup SSH key
         if: always()
-        run: |
-          rm -f ~/.ssh/deploy_key
-          sudo tailscale logout || true
-          sudo iptables -D INPUT -p udp --dport 41641 -j DROP || true
-          sudo iptables -D OUTPUT -p udp --sport 41641 -j DROP || true
+        run: rm -f ~/.ssh/deploy_key
