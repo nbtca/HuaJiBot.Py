@@ -235,6 +235,82 @@ async def test_authenticated_shortlink_caching_and_redirect_fallback(tmp_path):
         await runner.cleanup()
 
 
+@pytest.mark.asyncio
+async def test_shortlink_retries_on_transient_timeout_and_5xx(tmp_path):
+    slow_attempts = 0
+    flaky_attempts = 0
+    bad_attempts = 0
+
+    async def slow_then_ok(request):
+        nonlocal slow_attempts
+        slow_attempts += 1
+        if slow_attempts == 1:
+            await asyncio.sleep(0.3)
+        return web.json_response({"url": "https://short.example/slow"}, status=201)
+
+    async def error_then_ok(request):
+        nonlocal flaky_attempts
+        flaky_attempts += 1
+        if flaky_attempts == 1:
+            return web.Response(status=502, text="bad gateway")
+        return web.json_response({"url": "https://short.example/flaky"}, status=201)
+
+    async def bad_request(request):
+        nonlocal bad_attempts
+        bad_attempts += 1
+        return web.Response(status=400, text="bad request")
+
+    app = web.Application()
+    app.router.add_post("/slow", slow_then_ok)
+    app.router.add_post("/flaky", error_then_ok)
+    app.router.add_post("/bad", bad_request)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    logs = []
+    cfg = {
+        "short_link": {
+            "enabled": True,
+            "api": f"http://127.0.0.1:{port}/slow",
+            "token": "test-token",
+        }
+    }
+    try:
+        async with aiohttp.ClientSession() as http:
+            default_presentation = GitHubPresentation(http, cfg, tmp_path, logs.append)
+            assert default_presentation.short_link_timeout >= 6.0
+
+            presentation = GitHubPresentation(
+                http, cfg, tmp_path, logs.append, short_link_timeout=0.15
+            )
+            assert (
+                await presentation.shorten(
+                    "https://github.com/nbtca/nbtca-ios/pull/5#issuecomment-7370953662"
+                )
+                == "https://short.example/slow"
+            )
+            assert slow_attempts == 2
+
+            cfg["short_link"]["api"] = f"http://127.0.0.1:{port}/flaky"
+            assert (
+                await presentation.shorten("https://github.com/org/repo/issues/1")
+                == "https://short.example/flaky"
+            )
+            assert flaky_attempts == 2
+
+            cfg["short_link"]["api"] = f"http://127.0.0.1:{port}/bad"
+            assert (
+                await presentation.shorten("https://github.com/org/repo/issues/2")
+                == "https://github.com/org/repo/issues/2"
+            )
+            assert bad_attempts == 1
+            assert any("400" in entry for entry in logs)
+    finally:
+        await runner.cleanup()
+
+
 def config():
     return normalize(
         {

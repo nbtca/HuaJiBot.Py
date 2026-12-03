@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import aiohttp
 import emoji
 from PIL import Image, ImageChops, ImageDraw, ImageOps
 
@@ -203,11 +204,39 @@ def build_post(kind, body):
 
 
 class GitHubPresentation:
-    def __init__(self, http, config, directory, log):
+    def __init__(self, http, config, directory, log, short_link_timeout=6.0):
         self.http, self.config, self.directory, self.log = http, config, directory, log
+        self.short_link_timeout = short_link_timeout
         self.cache = {}
         self.lock = asyncio.Lock()
         self.assets = CardAssets(http, directory.parent / "github-assets", log)
+
+    async def _request_short_link(self, cfg, url, headers):
+        async with asyncio.timeout(self.short_link_timeout):
+            async with self.http.post(
+                cfg["api"],
+                json={"url": url},
+                headers=headers,
+                allow_redirects=False,
+            ) as response:
+                if response.status == 429 or response.status >= 500:
+                    raise aiohttp.ClientResponseError(
+                        response.request_info,
+                        response.history,
+                        status=response.status,
+                        message="Transient short-link error",
+                    )
+                if not 200 <= response.status < 300:
+                    raise ValueError(f"Short-link request rejected ({response.status})")
+                raw = await read_limited(response, 65536)
+        link = json.loads(raw).get("url")
+        if (
+            not isinstance(link, str)
+            or urlsplit(link).scheme not in {"http", "https"}
+            or not urlsplit(link).netloc
+        ):
+            raise ValueError("Invalid short-link result")
+        return link
 
     async def shorten(self, url):
         cfg = self.config.get("short_link", {})
@@ -224,33 +253,29 @@ class GitHubPresentation:
                         "CF-Access-Client-Secret": cfg.get("access_client_secret", ""),
                     }
                 )
-            try:
-                async with asyncio.timeout(3):
-                    async with self.http.post(
-                        cfg["api"],
-                        json={"url": url},
-                        headers=headers,
-                        allow_redirects=False,
-                    ) as response:
-                        if not 200 <= response.status < 300:
-                            raise ValueError("Short-link request rejected")
-                        raw = await read_limited(response, 65536)
-                        link = json.loads(raw).get("url")
-                        if (
-                            not isinstance(link, str)
-                            or urlsplit(link).scheme not in {"http", "https"}
-                            or not urlsplit(link).netloc
-                        ):
-                            raise ValueError("Invalid short-link result")
-                if len(self.cache) >= 256:
-                    self.cache.clear()
-                self.cache[url] = link
-                return link
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                self.log(f"GitHub short-link fallback: {type(exc).__name__}")
-                return url
+            for attempt in range(2):
+                try:
+                    link = await self._request_short_link(cfg, url, headers)
+                    if len(self.cache) >= 256:
+                        self.cache.clear()
+                    self.cache[url] = link
+                    return link
+                except asyncio.CancelledError:
+                    raise
+                except (TimeoutError, aiohttp.ClientError) as exc:
+                    if attempt == 0:
+                        continue
+                    detail = f": {exc}" if str(exc) else ""
+                    self.log(
+                        f"GitHub short-link fallback: {type(exc).__name__}{detail}"
+                    )
+                    return url
+                except Exception as exc:
+                    detail = f": {exc}" if str(exc) else ""
+                    self.log(
+                        f"GitHub short-link fallback: {type(exc).__name__}{detail}"
+                    )
+                    return url
 
     async def card(self, post):
         if not self.config.get("cards_enabled", True):
