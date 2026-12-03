@@ -55,6 +55,9 @@ jobs:
           HEADSCALE_AUTHKEY: ${{ secrets.HEADSCALE_AUTHKEY }}
         run: |
           curl -fsSL https://tailscale.com/install.sh | sh
+          # Force DERP relay: macmini is behind symmetric NAT so direct UDP replies are asymmetric
+          sudo iptables -I INPUT -p udp --dport 41641 -j DROP
+          sudo iptables -I OUTPUT -p udp --sport 41641 -j DROP
           sudo tailscale up \
             --login-server="$HEADSCALE_URL" \
             --authkey="$HEADSCALE_AUTHKEY" \
@@ -112,3 +115,5 @@ jobs:
         run: |
           rm -f ~/.ssh/deploy_key
           sudo tailscale logout || true
+          sudo iptables -D INPUT -p udp --dport 41641 -j DROP || true
+          sudo iptables -D OUTPUT -p udp --sport 41641 -j DROP || true
