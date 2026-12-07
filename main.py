@@ -37,6 +37,15 @@ MINECRAFT_HELP = """【Minecraft】
 直接发送命令即可，也支持 / 前缀。"""
 
 
+class UnknownQQSlashCommand(filter.CustomFilter):
+    def filter(self, event: AstrMessageEvent, cfg: AstrBotConfig) -> bool:
+        if event.get_platform_name() not in {"qq_official", "qq_official_webhook"}:
+            return False
+        # AstrBot strips the wake prefix from event.message_str before filters run.
+        text = event.message_obj.message_str.lstrip()
+        return text.startswith("/") and parse_command(text) is None
+
+
 class HuajiPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
@@ -125,6 +134,11 @@ class HuajiPlugin(Star):
             await self.services.close()
             raise
         logger.info("滑稽插件已启动：命令关键词匹配，不启用随机回复。")
+
+    @filter.custom_filter(UnknownQQSlashCommand, priority=300)
+    async def ignore_unknown_slash(self, event: AstrMessageEvent):
+        event.should_call_llm(False)
+        event.stop_event()
 
     @filter.event_message_type(filter.EventMessageType.GROUP_MESSAGE, priority=200)
     async def observe(self, event: AstrMessageEvent):
