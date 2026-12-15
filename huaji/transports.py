@@ -111,7 +111,7 @@ class MQClient:
             raise ConnectionError("MQ disconnected")
         await self.socket.send_json(value)
 
-    async def query(self, timeout=5):
+    async def query(self, timeout=10):
         key = uuid.uuid4().hex
         self.pending[key] = []
         try:

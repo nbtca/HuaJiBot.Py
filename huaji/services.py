@@ -26,16 +26,16 @@ def bounded_text(value, limit=180):
 
 def player_line(player):
     ping = player.get("ping")
-    latency = f"{ping} ms" if type(ping) is int and ping >= 0 else "未知"
+    latency = f"{ping}ms" if type(ping) is int and ping >= 0 else "未知"
     name = bounded_text(player.get("name"), 64) or "未知玩家"
     world = bounded_text(player.get("world")) or "未知"
-    return f"{name} · {latency} · {world}"
+    return f"{name} {latency} {world}"
 
 
 def player_list(name, players):
-    return "\n".join(
-        [f"{name}：{len(players)} 人在线", *(player_line(p) for p in players)]
-    )
+    if not players:
+        return f"{name} 没有玩家在线！"
+    return "\n".join([f"{name} 玩家列表：", *(player_line(p) for p in players)])
 
 
 def snapshot_players(path):

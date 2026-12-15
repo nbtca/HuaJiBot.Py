@@ -440,7 +440,7 @@ class Runtime:
                 lines.append(f"{bridge_name}：消息桥连接不可用。")
                 continue
             if not batch:
-                lines.append(f"{bridge_name}：玩家查询超时。")
+                lines.append(f"{bridge_name}：查询超时！")
                 continue
             for value in batch:
                 data = value.get("data", {})
