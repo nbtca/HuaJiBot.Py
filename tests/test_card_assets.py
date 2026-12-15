@@ -154,3 +154,16 @@ async def test_avatar_change_invalidates_placeholder_card(tmp_path):
     assert before and after and before != after
     with Image.open(after) as image:
         assert image.getpixel((144, image.height - 52)) == (0, 0, 255, 255)
+
+
+@pytest.mark.asyncio
+async def test_card_prefetches_emoji_produced_by_markdown(tmp_path):
+    post = GitHubPost(
+        "issues", "org/repo", "Issue", ("- [x] done :tada:",), "@user", ""
+    )
+    presentation = GitHubPresentation(None, {}, tmp_path, lambda _: None)
+    presentation.assets.avatar = AsyncMock(return_value=None)
+    presentation.assets.emojis = AsyncMock(return_value={})
+    await presentation.card(post)
+    visible = presentation.assets.emojis.await_args.args[0]
+    assert "☑" in visible and "🎉" in visible

@@ -295,9 +295,11 @@ class GitHubPresentation:
         if not self.config.get("cards_enabled", True):
             return None
         try:
-            visible = "\n".join(
-                [post.repository, post.heading or post.title, *post.lines]
-                + [subject for _, subject in post.commits]
+            visible = plain_markdown(
+                "\n".join(
+                    [post.repository, post.heading or post.title, *post.lines]
+                    + [subject for _, subject in post.commits]
+                )
             )
             avatar, emoji_images = await asyncio.gather(
                 self.assets.avatar(post.avatar_url), self.assets.emojis(visible)
