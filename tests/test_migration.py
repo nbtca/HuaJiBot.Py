@@ -522,3 +522,33 @@ async def test_ticket_requests_overlap_within_bound():
     )
     assert sorted(t["eventId"] for t in tickets) == list(range(20))
     assert peak == 4
+
+
+@pytest.mark.asyncio
+async def test_fetch_shares_one_download_per_url():
+    from huaji_port.services import Services
+
+    services = Services({})
+    calls = []
+    active = peak = 0
+
+    async def download(url):
+        nonlocal active, peak
+        calls.append(url)
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.01)
+        active -= 1
+        return url.encode()
+
+    services.download = download
+    results = await asyncio.gather(
+        services.fetch("https://a"),
+        services.fetch("https://a"),
+        services.fetch("https://b"),
+    )
+    assert results == [b"https://a", b"https://a", b"https://b"]
+    assert sorted(calls) == ["https://a", "https://b"]
+    assert peak == 2
+    assert await services.fetch("https://a") == b"https://a"
+    assert len(calls) == 2
