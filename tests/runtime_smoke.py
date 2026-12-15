@@ -30,6 +30,7 @@ async def check():
     module = importlib.import_module("huaji_port.main")
     from datetime import datetime, timedelta
 
+    from astrbot.core.message.message_event_result import MessageEventResult
     from huaji_port.huaji.services import TZ
     from huaji_port.huaji.summaries import SummaryError
 
@@ -72,9 +73,12 @@ async def check():
             get_self_id=lambda: "bot",
             should_call_llm=lambda value: None,
             stop_event=lambda: None,
-            plain_result=lambda text: text,
+            plain_result=lambda text: MessageEventResult().message(text),
             send=AsyncMock(),
         )
+
+    def text_of(e):
+        return e.send.await_args.args[0].get_plain_text()
 
     temp = tempfile.TemporaryDirectory()
     with patch.object(module.StarTools, "get_data_dir", return_value=Path(temp.name)):
@@ -91,11 +95,12 @@ async def check():
         e.send.assert_not_awaited()
         e = event("公告 test", "c")
         await plugin.on_command(e)
-        assert "管理员" in e.send.await_args.args[0]
+        assert "管理员" in text_of(e)
         e = event("问 hello", "d")
         await plugin.on_command(e)
         context.llm_generate.assert_awaited_once()
-        assert e.send.await_args.args[0] == "test answer"
+        assert text_of(e) == "test answer"
+        assert e.send.await_args.args[0].use_markdown_ is not False
         e = event("普通聊天提到日程", "e")
         await plugin.on_command(e)
         e.send.assert_not_awaited()
@@ -160,7 +165,31 @@ async def check():
         async def reply(text, message_id, sender="user"):
             e = event(text, message_id, sender=sender)
             await plugin.on_command(e)
-            return e.send.await_args.args[0]
+            assert e.send.await_args.args[0].use_markdown_ is False
+            return text_of(e)
+
+        plugin.config["cooldown_seconds"] = 10
+        first = await reply("状态", "cd1", "cooldown-user")
+        assert first.startswith("滑稽插件")
+        assert await reply("状态", "cd2", "cooldown-user") == (
+            "我知道你很急，但是你先别急，10秒后再逝"
+        )
+        plugin.config["cooldown_seconds"] = 0
+
+        plugin.config["tickets_enabled"] = True
+        plugin.config["repair"]["reminder_sessions"] = ["bot:GroupMessage:test"]
+        tickets = [
+            {
+                "eventId": 629,
+                "status": "open",
+                "model": "acer",
+                "problem": "清灰",
+                "last_activity": datetime.now(TZ),
+            }
+        ]
+        with patch.object(plugin.runtime, "tickets", AsyncMock(return_value=tickets)):
+            assert "\n  #629 acer · 清灰" in await reply("工单", "tk1")
+        plugin.config["tickets_enabled"] = False
 
         assert await reply("事件", "ev0") == "未找到群 test 的配置"
         plugin.config["minecraft_clients"] = [

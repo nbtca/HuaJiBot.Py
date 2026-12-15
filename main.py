@@ -1,4 +1,5 @@
 import asyncio
+import math
 import time
 from datetime import datetime, timedelta
 
@@ -231,7 +232,9 @@ class HuajiPlugin(Star):
             return
         if wait is not True:
             await event.send(
-                event.plain_result(f"我知道你很急，但是你先别急，{wait:.0f}秒后再逝")
+                event.plain_result(
+                    f"我知道你很急，但是你先别急，{math.ceil(wait)}秒后再逝"
+                ).use_markdown(False)
             )
             return
         try:
@@ -248,7 +251,7 @@ class HuajiPlugin(Star):
                 result = "结果超过单次回复上限，请缩小查询范围。"
             for offset in range(0, len(result), 3000):
                 reply = event.plain_result(result[offset : offset + 3000])
-                if command in {"next", "schedule", "detail", "summary"}:
+                if command != "ai":
                     reply.use_markdown(False)
                 await event.send(reply)
             logger.info(
