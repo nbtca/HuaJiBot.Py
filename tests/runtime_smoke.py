@@ -28,6 +28,11 @@ async def check():
     sys.modules["huaji_port"] = package
     spec.loader.exec_module(package)
     module = importlib.import_module("huaji_port.main")
+    from datetime import datetime, timedelta
+
+    from huaji_port.huaji.services import TZ
+    from huaji_port.huaji.summaries import SummaryError
+
     notification_api = SimpleNamespace(
         post_group_message=AsyncMock(return_value={"id": "notification-id"}),
         _http=SimpleNamespace(
@@ -97,6 +102,40 @@ async def check():
         assert context.llm_generate.await_count == 1
 
         from astrbot.api.event import AstrMessageEvent
+
+        e = event("总结", "summary-off")
+        await plugin.on_command(e)
+        e.send.assert_not_awaited()
+        plugin.config["summary"].update(
+            enabled=True, sessions=["bot:GroupMessage:test"], timeout_seconds=5
+        )
+        day = datetime.now(TZ).date() - timedelta(days=1)
+        for index, (outcome, expected) in enumerate(
+            (
+                ("📊 每日聊天总结 (x)\n• y", "📊 每日聊天总结 (x)\n• y"),
+                (None, "该日消息数量不足，未生成总结"),
+                (TimeoutError(), "总结超时（5s），请稍后再试"),
+                (SummaryError("AI 返回了空总结"), "总结失败：AI 返回了空总结"),
+            )
+        ):
+            e = event("总结", f"summary-{index}")
+            e.plain_result = AstrMessageEvent.plain_result.__get__(e)
+            mock = AsyncMock(side_effect=[outcome])
+            with patch.object(plugin.runtime.summary, "generate", mock):
+                await plugin.on_command(e)
+            mock.assert_awaited_once_with("bot:GroupMessage:test", day)
+            sent = [c.args[0] for c in e.send.await_args_list]
+            assert [r.get_plain_text() for r in sent] == [
+                f"收到，正在总结 {day} 的聊天记录…",
+                expected,
+            ]
+            assert all(r.use_markdown_ is False for r in sent)
+        plugin.config["summary"]["provider_id"] = "summary-provider"
+        await plugin.runtime.summary.llm("bot:GroupMessage:test", "text", "prompt")
+        assert (
+            context.llm_generate.await_args.kwargs["chat_provider_id"]
+            == "summary-provider"
+        )
 
         calendar_text = "学习会\nhttps://meeting.tencent.com/dm/example"
         from huaji_port.huaji.services import detail_text, next_text, schedule_text

@@ -22,7 +22,15 @@ from huaji_port.huaji.configuration import normalize
 from huaji_port.huaji.runtime import Runtime
 from huaji_port.huaji.services import TZ, expand_calendar
 from huaji_port.huaji.state import State
-from huaji_port.huaji.summaries import Summaries
+from huaji_port.huaji.summaries import (
+    BRIEF,
+    MERGE,
+    PART,
+    PROMPT,
+    Summaries,
+    SummaryError,
+    chunks,
+)
 from huaji_port.huaji.transports import MQClient, NSQConsumer, read_nsq_frame
 from icalendar import Calendar
 
@@ -50,6 +58,7 @@ def config(extra=None):
         {"minecraft_clients": [{"address": "http://invalid", "groups": []}]},
         {"unknown": True},
         {"summary": {"enabled": "yes"}},
+        {"summary": {"provider_id": 1}},
     ],
 )
 def test_config_rejects_unsafe_or_invalid(extra):
@@ -244,6 +253,56 @@ async def test_history_scope_midnight_summary_and_cleanup(tmp_path):
     assert "today" in prompt and "yesterday" not in prompt and "private" not in prompt
     store.prune(start.timestamp())
     assert len(store.history(ORIGIN, 0, NOW.timestamp())) == 1
+    store.close()
+
+
+def test_summary_chunks_keep_messages_whole_and_mark_continuations():
+    at = NOW.replace(hour=9, minute=5).timestamp()
+    rows = [(at, "甲", "a" * 100), (at, "乙", "b" * 100), (at, "丙", "c" * 300)]
+    parts = chunks(rows, 256, "2026-11-05")
+    assert len(parts) == 5
+    assert parts[0] == (
+        "以下是 2026-11-05 的群聊记录，第 1/5 段，按时间顺序连续切分。\n"
+        f"[09:05] 甲: {'a' * 100}\n"
+    )
+    assert [p.split("\n", 1)[1] for p in parts[1:]] == [
+        f"[09:05] 乙: {'b' * 100}\n",
+        f"[09:05] 丙: {'c' * 124}\n",
+        f"[09:05] 丙: （续）{'c' * 121}\n",
+        f"[09:05] 丙: （续）{'c' * 55}\n",
+    ]
+    assert all(len(p) <= 256 for p in parts)
+    assert len(chunks(rows, 20000, "2026-11-05")) == 1
+    with pytest.raises(SummaryError):
+        chunks([(at, "x" * 200, "text")], 256, "2026-11-05")
+
+
+@pytest.mark.asyncio
+async def test_summary_prompts_and_header_match_dotnet(tmp_path):
+    store = State(tmp_path / "s.db")
+    start = NOW.replace(hour=0)
+    store.record(ORIGIN, "a", start.timestamp(), "甲", "x" * 150)
+    store.record(ORIGIN, "b", start.timestamp() + 60, "乙", "y" * 150)
+    llm = AsyncMock(side_effect=["part one", "part two", "【今日要点】\n• done\n"])
+    summary = Summaries(store, {"min_messages": 1, "max_prompt_chars": 300}, llm)
+    result = await summary.generate(ORIGIN, start.date())
+    assert result == "📊 每日聊天总结 (2026-11-05)\n【今日要点】\n• done"
+    calls = [c.args for c in llm.await_args_list]
+    assert [c[2] for c in calls] == [
+        PROMPT + "\n" + PART,
+        PROMPT + "\n" + PART,
+        PROMPT + "\n" + BRIEF,
+    ]
+    assert calls[0][1].startswith("以下是 2026-11-05 的群聊记录，第 1/2 段")
+    assert calls[2][1] == (
+        "以下是 2026-11-05 群聊的分段摘要，第 1/1 组。请合并同类项。\n"
+        "【分段摘要 1】\npart one\n\n【分段摘要 2】\npart two\n\n"
+    )
+    llm = AsyncMock(return_value="brief")
+    summary = Summaries(store, {"min_messages": 1, "system_prompt": "custom"}, llm)
+    await summary.generate(ORIGIN, start.date())
+    assert llm.await_args.args[2] == "custom\n" + BRIEF
+    assert MERGE not in llm.await_args.args[2]
     store.close()
 
 
