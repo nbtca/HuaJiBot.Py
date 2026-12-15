@@ -461,19 +461,34 @@ class Runtime:
             lines.insert(0, await self.services.minecraft(bridge_players))
         return "\n".join(lines) or None
 
-    async def tickets(self):
-        cfg = self.config.get("repair", {})
-        if not cfg.get("since"):
-            raise ValueError("未配置维修查询起始日期 repair.since")
-
+    async def tickets(self, since=None):
         async def fetch_json(url):
             return json.loads(await self.services.fetch(url, ttl=60))
 
         return await active_tickets(
             fetch_json,
             self.config.get("tickets_url", "https://api.nbtca.space"),
-            timestamp(cfg["since"]),
-            cfg.get("max_pages", 200),
+            since,
+            self.config.get("repair", {}).get("max_pages", 200),
+        )
+
+    async def ticket_reply(self, origin):
+        """Reply text for the 工单 command; empty outside repair.reminder_sessions."""
+        if not self.config.get("tickets_enabled"):
+            return "工单查询未启用。"
+        if origin not in self.config.get("repair", {}).get("reminder_sessions", []):
+            return ""
+        try:
+            tickets = await self.tickets()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - Saturday may be down or malformed
+            self.log(f"tickets failed: {type(exc).__name__}")
+            return "维修系统暂时无法访问"
+        if not tickets:
+            return "没有进行中的工单"
+        return ticket_digest(
+            f"【维修工单】进行中 {len(tickets)} 张", tickets, datetime.now(TZ)
         )
 
     async def scheduler_loop(self):
@@ -526,7 +541,11 @@ class Runtime:
 
     async def repair_tick(self, now):
         cfg = self.config.get("repair", {})
-        if not cfg.get("reminder_enabled") or now.hour != cfg.get("hour", 12):
+        if (
+            not cfg.get("reminder_enabled")
+            or not cfg.get("since")
+            or now.hour != cfg.get("hour", 12)
+        ):
             return
         targets = [
             o
@@ -535,13 +554,19 @@ class Runtime:
         ]
         if not targets:
             return
-        tickets = stalled(await self.tickets(), now, cfg.get("threshold_days", {}))
+        tickets = stalled(
+            await self.tickets(timestamp(cfg["since"])),
+            now,
+            cfg.get("threshold_days", {}),
+        )
         for origin in targets:
             if tickets:
                 self.enqueue(
                     f"repair-day:{now.date()}:{origin}",
                     origin,
-                    ticket_digest(tickets, now, "维修工单提醒"),
+                    ticket_digest(
+                        f"【维修工单提醒】{len(tickets)} 张工单卡住了", tickets, now
+                    ),
                 )
             self.store.set(f"repair-day:{now.date()}:{origin}", True)
 

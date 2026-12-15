@@ -6,7 +6,7 @@
 |---|---|---|
 | Calendar/PluginMain、RemoteSync、CalendarExtensions | services.py、main.py | 日程、日程详情和最近日程的输出与 .NET 一致：带序号、星期、今天／明天／后天、上周／下周、结束时间和链接，详情会把 `<br>` 和 `<a>` 转成纯文本。同一发送者 10 秒冷却，冷却中回复剩余秒数。有意保留的差异是查询时隐藏 `[skip notification]`、标题含“（待定）”和已取消的日程，.NET 只在提醒里跳过前者。长输出限制 15000 字，不静默丢弃后半部分 |
 | Calendar/ReminderTask、ClubAffairsReminder | business.py、runtime.py | 开始前 60 分钟、结束前 5 分钟提醒，社团周预告和次日提醒默认开启，文案、编号 emoji 和负责人提取与 .NET 的纯文本版本一致。提醒改为持久队列，首次启动只补最近 2 分钟的分钟级提醒 |
-| RepairTeam/SaturdayClient、TicketDigest、TicketReminder | business.py、runtime.py | 活动状态分页、详情、最后活动时间、1/3/2 天阈值、每天提醒；详情失败会报错而非返回不完整总数 |
+| RepairTeam/SaturdayClient、TicketDigest、TicketReminder | business.py、runtime.py | 活动状态分页、详情、最后活动时间、1/3/2 天阈值、每天提醒；`工单` 命令列出全部活动工单，提醒只统计 repair.since 之后创建的工单。详情失败会报错而非返回不完整总数，.NET 版会跳过失败的单张工单 |
 | RepairTeam/NsqConnector | transports.py | NSQ V2 IDENTIFY/TLS/AUTH/SUB/RDY/NOP/FIN/REQ、重连；本地协议服务验证心跳与连续收取。TLS 与生产认证仍待真实服务联调 |
 | MessageBridge/Types、Commands、PluginMain | transports.py、runtime.py、main.py | 保持 snake_case 包结构、Bearer 头、群消息转发、玩家列表关联、聊天／进退／死亡／进度事件和管理员开关，新增持久化入服消息回执与离服撤回 |
 | GitHubBridge/EventDispatch、ServerlessMQ、ShortLinkApi | github_bridge.py、runtime.py、transports.py | 恢复默认分支、机器人账号和 issue 动作筛选，支持点目录源码推送及元数据过滤、PR 合并摘要、中文图片卡片、头像与统计、短链及 Cloudflare Access 鉴权。兼容原 MQ 包和签名 Webhook，按仓库路由并隔离私有仓库 |
@@ -32,7 +32,7 @@
 ## 建议验收顺序
 
 1. 导入完整 UMO 白名单及 UID 管理员；确认 `帮助` 及 `@机器人 帮助` 都可达。
-2. 测试日程正负周数、最近日程；填写 repair.since 后核对完整工单数量。
+2. 测试日程正负周数、最近日程；在 repair.reminder_sessions 中的群发送 `工单`，核对完整工单数量。
 3. 只接入一个游戏桥，验证 `查询` 中玩家名称／世界，并双向发一条测试聊天；验证 `事件 聊天 关`。
 4. 在测试目标启用 GitHub 或 NSQ，确认路由和重复事件行为，验证断线恢复与发送失败队列。
 5. 在测试群开启记录和日报；确认不会包含其他群或启用前的记录，再开启定时推送。

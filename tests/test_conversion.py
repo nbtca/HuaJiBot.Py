@@ -63,3 +63,16 @@ def test_github_shortlink_cloudflare_access_settings_are_migrated():
     assert github["short_link"]["enabled"]
     assert github["short_link"]["access_client_id"] == "access-id"
     assert github["short_link"]["access_client_secret"] == "access-secret"
+
+
+def test_ticket_query_follows_remind_groups_and_reminder_needs_since():
+    sessions = {"123": "bot:GroupMessage:opaque"}
+    cfg = converter.convert({"RepairTeam": {"RemindGroups": ["123"]}}, sessions)
+    repair = json.loads(cfg["extensions_json"])["repair"]
+    assert cfg["tickets_enabled"] and not repair["reminder_enabled"]
+    assert repair["reminder_sessions"] == ["bot:GroupMessage:opaque"]
+    cfg = converter.convert(
+        {"RepairTeam": {"RemindGroups": ["123"], "RemindSince": "2026-01-01"}},
+        sessions,
+    )
+    assert json.loads(cfg["extensions_json"])["repair"]["reminder_enabled"]

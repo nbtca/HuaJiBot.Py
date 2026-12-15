@@ -65,14 +65,18 @@ def convert(source, mapping):
             extra["club"][new] = value
     repair = source.get("RepairTeam", {})
     result["tickets_enabled"] = bool(
-        repair.get("Enabled", True) and repair.get("RemindSince")
+        repair.get("Enabled", True) and repair.get("RemindGroups")
     )
     result["tickets_url"] = repair.get("SaturdayApi", result["tickets_url"])
     r = extra["repair"]
     r.update(
         since=repair.get("RemindSince") or "",
         hour=repair.get("RemindHour", 12),
-        reminder_enabled=result["tickets_enabled"],
+        reminder_enabled=bool(
+            repair.get("Enabled", True)
+            and repair.get("RemindSince")
+            and repair.get("RemindGroups")
+        ),
         reminder_sessions=[session(g) for g in repair.get("RemindGroups", [])],
         event_sessions=[session(g) for g in repair.get("PushInfoGroup", [])],
         threshold_days={

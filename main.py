@@ -7,7 +7,6 @@ from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Context, Star, StarTools
 
 from .huaji import VERSION
-from .huaji.business import ticket_digest
 from .huaji.configuration import normalize
 from .huaji.push_rules import PushRulesPanel, RulesConflict
 from .huaji.qq_delivery import QQGroupDelivery
@@ -245,7 +244,7 @@ class HuajiPlugin(Star):
             dispatched = time.perf_counter()
             # Send before returning, so stop_event cannot suppress the response.
             if len(result) > 15000:
-                result = "结果超过单次回复上限，请缩小查询范围或提高工单查询起始日期。"
+                result = "结果超过单次回复上限，请缩小查询范围。"
             for offset in range(0, len(result), 3000):
                 reply = event.plain_result(result[offset : offset + 3000])
                 if command in {"next", "schedule", "detail"}:
@@ -305,13 +304,9 @@ class HuajiPlugin(Star):
                 return weeks
             return await self.services.calendar(detail_text, int(index), weeks)
         if command == "tickets":
-            if not self.config.get("tickets_enabled"):
-                return "工单查询未启用。"
-            return (
-                ticket_digest(await self.runtime.tickets(), datetime.now(TZ))
-                if not argument
-                else "用法：工单"
-            )
+            if argument:
+                return "用法：工单"
+            return await self.runtime.ticket_reply(event.unified_msg_origin)
         if command == "mc":
             if argument:
                 return "用法：查询"
@@ -415,8 +410,11 @@ class HuajiPlugin(Star):
         """
         if not self.runtime or not self.runtime.allowed(event.unified_msg_origin):
             return "该会话未授权。"
-        if kind == "tickets" and self.config.get("tickets_enabled"):
-            return ticket_digest(await self.runtime.tickets(), datetime.now(TZ))
+        if kind == "tickets":
+            return (
+                await self.runtime.ticket_reply(event.unified_msg_origin)
+                or "本群未开启工单查询。"
+            )
         if kind == "players":
             return (
                 await self.runtime.players(event.unified_msg_origin)
