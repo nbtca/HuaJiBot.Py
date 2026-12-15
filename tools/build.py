@@ -27,7 +27,6 @@ FILES = [
     "huaji/runtime.py",
     "huaji/summaries.py",
     "huaji/configuration.py",
-    "ai_port.py",
     "metadata.yaml",
     "requirements.txt",
     "_conf_schema.json",
