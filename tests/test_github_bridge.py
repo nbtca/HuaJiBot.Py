@@ -442,11 +442,10 @@ async def test_github_websocket_normal_entry_delivers_real_card(tmp_path):
     )
     try:
         await runtime.start()
-        for _ in range(300):
-            if runtime.store.counts().get("pending") or media.await_count:
-                break
-            await asyncio.sleep(0.01)
-        await runtime.delivery_once()
+        # Card rendering may wait for avatar downloads, which time out after 5 s.
+        async with asyncio.timeout(10):
+            while not media.await_count:
+                await asyncio.sleep(0.01)
         assert authenticated == ["Bearer mq-test"]
         media.assert_awaited_once()
         with Image.open(media.await_args.args[2]) as card:
