@@ -86,7 +86,7 @@ async def test_player_snapshot_and_expiry_when_status_offline(monkeypatch, tmp_p
     }
     path.write_text(json.dumps(report))
     result = await services.minecraft()
-    assert "Alice · 0 ms · gt:moon" in result and "player-id" not in result
+    assert "GTO 玩家列表：\nAlice 0ms gt:moon" in result and "player-id" not in result
     report["timestamp"] -= 60
     path.write_text(json.dumps(report))
     result = await services.minecraft()
@@ -137,14 +137,13 @@ async def test_both_queries_keep_bridge_details_and_send_only_to_bridge(
     bot.bridges = [bridge]
     try:
         result = await bot.players(ORIGIN)
-        assert "生电服：1 人在线" in result
+        assert "生电服 玩家列表：\nAlice 12ms world" in result
         assert "GTO：0 人在线" in result
-        assert result.count("生电服") == 1
-        assert "Alice · 12 ms · world" in result and "player-id" not in result
+        assert result.count("生电服") == 1 and "player-id" not in result
         bridge.query.return_value = []
-        assert "玩家查询超时" in await bot.players(ORIGIN)
+        assert "生电服：查询超时！" in await bot.players(ORIGIN)
         bridge.query.return_value = [{"data": {"players": []}}]
-        assert await bot.players(ORIGIN) == "生电服：0 人在线\nGTO：0 人在线"
+        assert await bot.players(ORIGIN) == "生电服 没有玩家在线！\nGTO：0 人在线"
         await bot.observe(ORIGIN, "user", "User", "hello", "message", 0)
         bridge.send.assert_awaited_once()
         assert bridge.send.await_args.args[0]["data"]["message"] == "hello"

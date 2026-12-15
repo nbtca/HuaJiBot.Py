@@ -368,34 +368,43 @@ class HuajiPlugin(Star):
             "死亡": "PlayerDeath",
             "进度": "PlayerAchievement",
         }
+        toggles = {
+            "开": True,
+            "开启": True,
+            "on": True,
+            "true": True,
+            "关": False,
+            "关闭": False,
+            "off": False,
+            "false": False,
+        }
         origin = event.unified_msg_origin
         rules = self.minecraft_rules(origin)
         if not rules:
-            return "本群未配置游戏消息桥接。"
-        disabled = self.runtime.disabled_events(rules[0])
-        if not argument:
-            return "\n".join(
-                f"{name}：{'关' if value in disabled else '开'}"
-                for name, value in types.items()
+            return f"未找到群 {origin.rsplit(':', 1)[-1]} 的配置"
+        disabled = set(self.runtime.disabled_events(rules[0]))
+        name, _, state = argument.partition(" ")
+        if not name:
+            status = "\n".join(
+                f"    {label}：{'关闭' if value in disabled else '开启'}"
+                for label, value in types.items()
             )
+            return f"类型 可选：{', '.join(types)}\n当前状态：\n{status}"
+        if name not in types:
+            return f"类型 可选：{', '.join(types)}"
+        enabled = toggles.get(state.strip().lower())
+        if enabled is None:
+            current = types[name] not in disabled
+            return f"状态 可选：true、false\n当前{name}状态：{current}"
         if str(event.get_sender_id()) not in self.config.get("admin_ids", []):
-            return "只有机器人管理员可以修改事件开关。"
-        args = argument.split()
-        if (
-            len(args) != 2
-            or args[0] not in types
-            or args[1].lower()
-            not in {"开", "开启", "on", "true", "关", "关闭", "off", "false"}
-        ):
-            return "用法：事件 加入|聊天|死亡|进度 开|关"
-        value, disabled = types[args[0]], set(disabled)
-        if args[1].lower() in {"开", "开启", "on", "true"}:
-            disabled.discard(value)
+            return "只有机器人管理员可以修改事件转发设置"
+        if enabled:
+            disabled.discard(types[name])
         else:
-            disabled.add(value)
+            disabled.add(types[name])
         for rule in rules:
             self.runtime.store.set(self.runtime.event_key(rule), sorted(disabled))
-        return "事件开关已保存。"
+        return f"已 {'开启' if enabled else '关闭'} 事件 {name} 的转发"
 
     @filter.llm_tool(name="huaji_calendar")
     async def calendar_tool(self, event: AstrMessageEvent, weeks: int = 1) -> str:

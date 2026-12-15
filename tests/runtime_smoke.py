@@ -157,6 +157,28 @@ async def check():
             assert reply.use_markdown_ is False
             assert reply.get_plain_text() == calendar_text
 
+        async def reply(text, message_id, sender="user"):
+            e = event(text, message_id, sender=sender)
+            await plugin.on_command(e)
+            return e.send.await_args.args[0]
+
+        assert await reply("事件", "ev0") == "未找到群 test 的配置"
+        plugin.config["minecraft_clients"] = [
+            {"groups": [{"session": "bot:GroupMessage:test", "disabled_events": []}]}
+        ]
+        assert (await reply("事件", "ev1")).startswith(
+            "类型 可选：加入, 聊天, 死亡, 进度\n当前状态：\n    加入：开启"
+        )
+        assert await reply("事件 聊天", "ev2") == (
+            "状态 可选：true、false\n当前聊天状态：True"
+        )
+        assert (
+            await reply("事件 聊天 关", "ev3") == "只有机器人管理员可以修改事件转发设置"
+        )
+        assert await reply("事件 聊天 关", "ev4", "admin") == "已 关闭 事件 聊天 的转发"
+        assert "    聊天：关闭" in await reply("事件", "ev5")
+        plugin.config["minecraft_clients"] = []
+
         from PIL import Image
 
         image = plugin.runtime.card_directory / "smoke.png"
