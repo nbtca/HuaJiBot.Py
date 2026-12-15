@@ -2,6 +2,7 @@ import re
 from datetime import datetime
 
 import pytest
+from icalendar import Calendar
 
 from routing import PATTERN, Gate, parse_command
 from services import TZ, calendar_text
@@ -81,11 +82,11 @@ END:VCALENDAR\r
 
 def test_calendar_recurring_timezone_exclusion_and_past():
     now = datetime(2026, 11, 5, 12, tzinfo=TZ)
-    text = calendar_text(ICS, now, 7)
+    text = calendar_text(Calendar.from_ical(ICS), now, 7)
     assert "11-07 09:00" in text
     assert "11-06" not in text and "Do not show" not in text
     assert "11-05 09:00" not in text
-    assert "11-04 09:00" in calendar_text(ICS, now, -7)
+    assert "11-04 09:00" in calendar_text(Calendar.from_ical(ICS), now, -7)
 
 
 def test_calendar_queries_skip_placeholders_before_selecting_next():
@@ -110,7 +111,7 @@ END:VEVENT
 END:VCALENDAR"""
     now = datetime(2026, 11, 20, 15, tzinfo=TZ)
     for only_next in (False, True):
-        result = calendar_text(raw, now, 30, only_next)
+        result = calendar_text(Calendar.from_ical(raw), now, 30, only_next)
         assert "11-28 09:30 · 理工维修日" in result
         assert "NWDC" not in result
 
@@ -131,3 +132,49 @@ def test_notification_persistence_and_idempotency(tmp_path):
     state.unbind("target")
     assert state.next() is None
     state.close()
+
+
+@pytest.mark.asyncio
+async def test_calendar_parses_once_and_serves_cached_until_stale(monkeypatch):
+    import services
+
+    svc = services.Services({"calendar_enabled": True, "calendar_url": "https://x"})
+    downloads = []
+
+    async def download(url):
+        downloads.append(url)
+        return ICS
+
+    monkeypatch.setattr(svc, "download", download)
+    clock = [1000.0]
+    monkeypatch.setattr(services.time, "monotonic", lambda: clock[0])
+    first = await svc.calendar_data()
+    assert await svc.calendar_data() is first
+    clock[0] += services.CALENDAR_REFRESH + 1
+    assert await svc.calendar_data() is first
+    assert await svc.calendar_data(max_age=services.CALENDAR_REFRESH) is not first
+    assert len(downloads) == 2
+
+
+@pytest.mark.asyncio
+async def test_calendar_failed_refresh_keeps_previous(monkeypatch):
+    import services
+
+    svc = services.Services({"calendar_enabled": True, "calendar_url": "https://x"})
+    clock = [1000.0]
+    monkeypatch.setattr(services.time, "monotonic", lambda: clock[0])
+
+    async def ok(url):
+        return ICS
+
+    monkeypatch.setattr(svc, "download", ok)
+    first = await svc.calendar_data()
+
+    async def broken(url):
+        raise OSError("down")
+
+    monkeypatch.setattr(svc, "download", broken)
+    clock[0] += services.CALENDAR_REFRESH + 1
+    with pytest.raises(OSError):
+        await svc.calendar_data(max_age=services.CALENDAR_REFRESH)
+    assert await svc.calendar_data() is first

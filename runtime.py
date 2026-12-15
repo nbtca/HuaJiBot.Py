@@ -9,7 +9,6 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from aiohttp import web
-from icalendar import Calendar
 
 from .business import (
     active_tickets,
@@ -22,7 +21,7 @@ from .business import (
 )
 from .github_bridge import GitHubPresentation, build_post, should_broadcast
 from .routing import parse_command
-from .services import TZ, expand_calendar, player_list
+from .services import CALENDAR_REFRESH, TZ, expand_calendar, player_list
 from .state import State
 from .summaries import Summaries
 from .transports import EVENT_TYPES, MQClient, NSQConsumer, minecraft_message, packet
@@ -477,7 +476,12 @@ class Runtime:
 
     async def tick(self, now):
         async with self.scheduler_busy:
-            for job in (self.calendar_tick, self.repair_tick, self.summary_tick):
+            for job in (
+                self.calendar_refresh,
+                self.calendar_tick,
+                self.repair_tick,
+                self.summary_tick,
+            ):
                 try:
                     await job(now)
                 except asyncio.CancelledError:
@@ -492,14 +496,18 @@ class Runtime:
                 self.github_presentation.prune(self.store.card_paths())
                 self.last_prune = now.timestamp()
 
+    async def calendar_refresh(self, now):
+        if self.config.get("calendar_enabled"):
+            await self.services.calendar_data(max_age=CALENDAR_REFRESH)
+
     async def calendar_tick(self, now):
         rules = self.config.get("calendar_reminders", [])
         if not self.config.get("calendar_enabled") or not rules:
             return
-        raw = await self.services.fetch(self.config["calendar_url"], ttl=300)
+        cal = await self.services.calendar_data()
         events = await asyncio.to_thread(
             lambda: expand_calendar(
-                Calendar.from_ical(raw),
+                cal,
                 now - timedelta(days=1),
                 now + timedelta(days=8),
             )

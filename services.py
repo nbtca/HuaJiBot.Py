@@ -14,6 +14,9 @@ from icalendar import Calendar
 from mcstatus import JavaServer
 
 TZ = ZoneInfo("Asia/Shanghai")
+CALENDAR_REFRESH = 240
+# Commands serve a stale calendar this long when refreshes fail, then fetch inline.
+CALENDAR_MAX_AGE = 3600
 
 
 def bounded_text(value, limit=180):
@@ -70,8 +73,7 @@ def notification_allowed(event):
     )
 
 
-def calendar_text(raw, now, days=7, only_next=False):
-    cal = Calendar.from_ical(raw)
+def calendar_text(cal, now, days=7, only_next=False):
     start_window, end_window = sorted((now, now + timedelta(days=days)))
     events = expand_calendar(cal, start_window, end_window)
     rows = []
@@ -178,6 +180,8 @@ class Services:
         self.http = None
         self.cache = {}
         self.lock = asyncio.Lock()
+        self.parsed = None
+        self.calendar_lock = asyncio.Lock()
 
     async def start(self):
         self.http = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15))
@@ -186,34 +190,51 @@ class Services:
         if self.http:
             await self.http.close()
 
-    async def fetch(self, url, ttl=60):
+    async def download(self, url):
         if not url.startswith(("https://", "http://")):
             raise ValueError("请配置 HTTP(S) 服务地址")
+        if self.http is None:
+            raise RuntimeError("服务未初始化")
+        async with self.http.get(url) as response:
+            response.raise_for_status()
+            content = bytearray()
+            async for chunk in response.content.iter_chunked(65536):
+                content.extend(chunk)
+                if len(content) > 2_000_000:
+                    raise ValueError("服务响应超过 2 MB")
+        return bytes(content)
+
+    async def fetch(self, url, ttl=60):
         async with self.lock:
             cached = self.cache.get(url)
             if cached and time.monotonic() - cached[0] < ttl:
                 return cached[1]
-            if self.http is None:
-                raise RuntimeError("服务未初始化")
-            async with self.http.get(url) as response:
-                response.raise_for_status()
-                content = bytearray()
-                async for chunk in response.content.iter_chunked(65536):
-                    content.extend(chunk)
-                    if len(content) > 2_000_000:
-                        raise ValueError("服务响应超过 2 MB")
+            raw = await self.download(url)
             if len(self.cache) >= 100:
                 self.cache.clear()
-            raw = bytes(content)
             self.cache[url] = (time.monotonic(), raw)
             return raw
+
+    async def calendar_data(self, max_age=CALENDAR_MAX_AGE):
+        """Return the parsed calendar, downloading inline only when none is fresh enough."""
+        parsed = self.parsed
+        if parsed and time.monotonic() - parsed[0] < max_age:
+            return parsed[1]
+        async with self.calendar_lock:
+            parsed = self.parsed
+            if parsed and time.monotonic() - parsed[0] < max_age:
+                return parsed[1]
+            raw = await self.download(self.config.get("calendar_url", ""))
+            cal = await asyncio.to_thread(Calendar.from_ical, raw)
+            self.parsed = (time.monotonic(), cal)
+            return cal
 
     async def calendar(self, days=7, only_next=False):
         if not self.config.get("calendar_enabled", False):
             return "日程功能未启用。"
-        raw = await self.fetch(self.config.get("calendar_url", ""), ttl=300)
+        cal = await self.calendar_data()
         return await asyncio.to_thread(
-            calendar_text, raw, datetime.now(TZ), days, only_next
+            calendar_text, cal, datetime.now(TZ), days, only_next
         )
 
     async def minecraft(self, bridge_players=None):
