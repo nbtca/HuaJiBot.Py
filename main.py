@@ -20,6 +20,7 @@ from .huaji.services import (
     next_text,
     schedule_text,
 )
+from .huaji.summaries import SummaryError
 
 
 def parse_weeks(text):
@@ -233,21 +234,19 @@ class HuajiPlugin(Star):
             return
         try:
             command, argument = parsed
-            timeout = (
-                self.config["summary"]["timeout_seconds"]
-                if command == "summary"
-                else 90
-            )
             started = time.perf_counter()
-            async with asyncio.timeout(timeout):
+            # Summaries enforce their own timeout and report it to the group.
+            async with asyncio.timeout(None if command == "summary" else 90):
                 result = await self.dispatch(command, argument, event)
+            if result is None:
+                return
             dispatched = time.perf_counter()
             # Send before returning, so stop_event cannot suppress the response.
             if len(result) > 15000:
                 result = "结果超过单次回复上限，请缩小查询范围。"
             for offset in range(0, len(result), 3000):
                 reply = event.plain_result(result[offset : offset + 3000])
-                if command in {"next", "schedule", "detail"}:
+                if command in {"next", "schedule", "detail", "summary"}:
                     reply.use_markdown(False)
                 await event.send(reply)
             logger.info(
@@ -317,15 +316,23 @@ class HuajiPlugin(Star):
         if command == "summary":
             cfg = self.config["summary"]
             if not cfg["enabled"] or event.unified_msg_origin not in cfg["sessions"]:
-                return "本群尚未开启聊天记录与日报功能。"
+                return None
             days = {"": 1, "昨天": 1, "今天": 0, "前天": 2}
             if argument not in days:
                 return "用法：总结 [今天|昨天|前天]"
-            result = await self.runtime.summary.generate(
-                event.unified_msg_origin,
-                datetime.now(TZ).date() - timedelta(days=days[argument]),
-            )
-            return result or "该日消息数量不足，未生成总结。"
+            day = datetime.now(TZ).date() - timedelta(days=days[argument])
+            ack = event.plain_result(f"收到，正在总结 {day} 的聊天记录…")
+            ack.use_markdown(False)
+            await event.send(ack)
+            try:
+                result = await self.runtime.summary.generate(
+                    event.unified_msg_origin, day
+                )
+            except TimeoutError:
+                return f"总结超时（{cfg['timeout_seconds']}s），请稍后再试"
+            except SummaryError as exc:
+                return f"总结失败：{exc}"
+            return result or "该日消息数量不足，未生成总结"
         if command == "announce":
             if str(event.get_sender_id()) not in self.config.get("admin_ids", []):
                 return "只有配置的机器人管理员可以发布公告。"
