@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import time
+from contextlib import suppress
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -50,6 +51,7 @@ class Runtime:
         self.observed = {}
         self.last_prune = 0
         self.scheduler_busy = asyncio.Lock()
+        self.wake = asyncio.Event()
         self.send_media = send_media
         self.send_receipt, self.recall = send_receipt, recall
         self.card_directory = data_path / "github-cards"
@@ -118,6 +120,7 @@ class Runtime:
         if self.store.get("accepted:" + key):
             return True
         self.store.enqueue_parts(key, origin, text, due or time.time(), payload)
+        self.wake.set()
         return True
 
     async def delivery_once(self):
@@ -197,12 +200,16 @@ class Runtime:
     async def delivery_loop(self):
         while True:
             try:
-                await self.delivery_once()
+                if await self.delivery_once():
+                    continue
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 self.log(f"Delivery worker error: {type(exc).__name__}")
-            await asyncio.sleep(2)
+            # Scheduled items become due without an enqueue, so keep a polling bound.
+            with suppress(TimeoutError):
+                await asyncio.wait_for(self.wake.wait(), 2)
+            self.wake.clear()
 
     async def github_event(self, kind, body, delivery=""):
         cfg = self.config.get("github", {})
