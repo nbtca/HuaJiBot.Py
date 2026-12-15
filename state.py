@@ -119,16 +119,6 @@ class State:
                 "INSERT INTO kv VALUES (?,?)", ("accepted:" + key, json.dumps(True))
             )
 
-    def schedule(self, key, origin, text, due):
-        status = self.enqueue(key, origin, text)
-        # Never move an existing retry's backoff back into the past.
-        with self.db:
-            self.db.execute(
-                "UPDATE queue SET due=max(due,?) WHERE id=? AND attempts=0 AND status='pending'",
-                (due, key),
-            )
-        return status
-
     def bind(self, origin):
         with self.db:
             self.db.execute("INSERT OR IGNORE INTO targets VALUES (?)", (origin,))
