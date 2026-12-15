@@ -311,6 +311,7 @@ def font_path(configured=""):
         "C:/Windows/Fonts/segoeui.ttf",
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/System/Library/Fonts/Hiragino Sans GB.ttc",
     ]
     return next((path for path in choices if path and Path(path).is_file()), None)
 
