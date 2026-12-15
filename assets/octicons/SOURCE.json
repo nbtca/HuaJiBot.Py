@@ -13,7 +13,10 @@
     "issue-closed": "icons/issue-closed-16.svg",
     "issue-reopened": "icons/issue-reopened-16.svg",
     "skip": "icons/skip-16.svg",
-    "comment": "icons/comment-16.svg"
+    "comment": "icons/comment-16.svg",
+    "star": "icons/star-16.svg",
+    "repo-forked": "icons/repo-forked-16.svg",
+    "law": "icons/law-16.svg"
   },
   "svg_sha256": {
     "git-merge": "c0970443ad1cf4e1801d2c7536f016ed922892debbee837def01d2f6a47ac419",
@@ -26,6 +29,9 @@
     "issue-closed": "f07c75b6c4e90385ade0cd4a1f27c179a5d4090f01ec412807790fcaa05c1955",
     "issue-reopened": "61ca5e83c5f1b3ddb9733723bd63dc5c4be1e7d9df3ab30b5e77ccb514959292",
     "skip": "2685fdb1dedf4a24b1ea9027fabbbd94a9374774fb3fded6a52fd183ddb8d9e8",
-    "comment": "1543da650f7940803ac965d976785d69170b88f9ce945e345cdaae7d2cf355c2"
+    "comment": "1543da650f7940803ac965d976785d69170b88f9ce945e345cdaae7d2cf355c2",
+    "star": "dc7788c31fcc1d5cfb9fda8b1fb14007c330d4676088492942f66f8b402d3455",
+    "repo-forked": "ea62e08956f1bff77863417f2d6c866297f06f60294fab042c3596032b0a4bdd",
+    "law": "ea0ce2e40ce1c5691e8685760e2e31cefb7cd11bfcf4cc2703a76c7246645477"
   }
 }

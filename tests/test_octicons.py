@@ -88,10 +88,10 @@ def test_rendered_header_uses_exact_colored_octicon_mask(tmp_path):
     path = tmp_path / "card.png"
     render_card(post, path)
     with Image.open(path) as card:
-        observed = card.crop((48, 46, 88, 86))
-        expected = Image.new("RGB", (40, 40), "#161b22")
-        layer = Image.new("RGBA", (40, 40), post.color)
-        layer.putalpha(icon_mask("issue-opened", 40))
+        observed = card.convert("RGB").crop((30, 30, 90, 90))
+        expected = Image.new("RGB", (60, 60), "#000000")
+        layer = Image.new("RGBA", (60, 60), post.color)
+        layer.putalpha(icon_mask("issue-opened", 60))
         expected.paste(layer, (0, 0), layer)
         assert observed.tobytes() == expected.tobytes()
 

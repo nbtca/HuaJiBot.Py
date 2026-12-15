@@ -12,7 +12,6 @@ from huaji_port.huaji.card_assets import CardAssets, CardFont, emoji_key, units
 from huaji_port.huaji.github_bridge import (
     GitHubPost,
     GitHubPresentation,
-    font_path,
     plain_markdown,
     render_card,
     wrap_text,
@@ -26,15 +25,20 @@ def png(color="blue"):
     return output.getvalue()
 
 
-def test_windows_font_falls_back_when_cjk_fonts_are_unavailable(monkeypatch):
-    from pathlib import Path
+def test_packaged_fonts_cover_latin_and_chinese_without_system_fonts():
+    font = CardFont(40)
+    assert font.face("中").path.endswith("MaoKenTangYuan-Regular.woff2")
+    assert CardFont(40, comic=True).face("a").path.endswith("ComicNeue-Regular.woff2")
+    assert CardFont(40, bold=True).face("中").path.endswith("MaoKenTangYuan-Bold.woff2")
+    assert font.getlength("中文") > font.getlength("中") > 0
 
-    monkeypatch.setattr(
-        Path,
-        "is_file",
-        lambda path: str(path).replace("\\", "/") == "C:/Windows/Fonts/segoeui.ttf",
-    )
-    assert font_path() == "C:/Windows/Fonts/segoeui.ttf"
+
+def test_wrapping_breaks_between_words_and_splits_overlong_words():
+    font = CardFont(20)
+    lines = wrap_text("alpha beta gamma", font, font.getlength("alpha beta "), 10)
+    assert lines == ["alpha beta", "gamma"]
+    long = wrap_text("x" * 40, font, font.getlength("x" * 10), 10)
+    assert len(long) == 4 and all(len(line) == 10 for line in long)
 
 
 @pytest.mark.parametrize(
@@ -54,7 +58,7 @@ def test_twemoji_sequence_keys(value, key):
 def test_wrapping_keeps_tones_flags_and_zwj_sequences_together():
     values = ["👍🏽", "🇨🇳", "👨‍👩‍👧‍👦", "1️⃣"]
     assert list(units("".join(values))) == values
-    font = CardFont(font_path(), 26)
+    font = CardFont(26)
     assert wrap_text("".join(values), font, 30, 10) == values
     assert plain_markdown(":smile: :+1:") == "😄 👍"
 
@@ -126,12 +130,14 @@ def test_card_draws_avatar_and_emoji_images(tmp_path):
     assets = {value: png("lime") for value in ["🎉", "👍🏽", "🇨🇳", "👨‍👩‍👧‍👦"]}
     render_card(post, path, avatar=png("blue"), emoji_images=assets)
     with Image.open(path) as image:
-        assert image.getpixel((73, image.height - 42)) == (0, 0, 255)
-        avatar_region = image.crop((52, image.height - 63, 95, image.height - 20))
+        assert image.getpixel((144, image.height - 52)) == (0, 0, 255, 255)
+        avatar_region = image.crop((120, image.height - 76, 168, image.height - 28))
         assert tuple(int(post.color[i : i + 2], 16) for i in (1, 3, 5)) not in {
-            color for _, color in avatar_region.getcolors(1000000)
+            color for _, color in avatar_region.convert("RGB").getcolors(1000000)
         }
-        colors = dict((color, count) for count, color in image.getcolors(1000000))
+        colors = {
+            color: count for count, color in image.convert("RGB").getcolors(1000000)
+        }
         assert colors.get((0, 255, 0), 0) > 500
 
 
@@ -147,4 +153,4 @@ async def test_avatar_change_invalidates_placeholder_card(tmp_path):
     after = await presentation.card(post)
     assert before and after and before != after
     with Image.open(after) as image:
-        assert image.getpixel((73, image.height - 42)) == (0, 0, 255)
+        assert image.getpixel((144, image.height - 52)) == (0, 0, 255, 255)

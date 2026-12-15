@@ -36,6 +36,13 @@ FILES = [
     "NOTICE",
     "assets/octicons/LICENSE",
     "assets/octicons/SOURCE.json",
+    "assets/fonts/SOURCE.json",
+    "assets/fonts/OFL-ComicNeue.txt",
+    "assets/fonts/OFL-MaoKenTangYuan.txt",
+    "assets/fonts/ComicNeue-Regular.woff2",
+    "assets/fonts/ComicNeue-Bold.woff2",
+    "assets/fonts/MaoKenTangYuan-Regular.woff2",
+    "assets/fonts/MaoKenTangYuan-Bold.woff2",
 ]
 for icon in json.loads(
     (ROOT / "assets/octicons/SOURCE.json").read_text(encoding="utf-8")

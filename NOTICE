@@ -24,3 +24,13 @@ GitHub Octicons are copyright GitHub, Inc. and licensed under the MIT License.
 Official SVG sources and derived antialiased masks are packaged in assets/octicons.
 The original license and pinned source revision are included in that directory.
 https://github.com/primer/octicons
+
+Card fonts are packaged in assets/fonts as WOFF2 conversions of the original
+fonts, licensed under the SIL Open Font License, version 1.1:
+- MaoKen TangYuan, copyright 2020 Maoken and NFSL2001, derived from Kosugi
+  Maru, Varela Round, and jf open huninn. Taken from
+  https://github.com/nbtca/HuaJiBot.NET. "TangYuan" and "Tang Yuan" are
+  Reserved Font Names.
+- Comic Neue, copyright 2014 The Comic Neue Project Authors,
+  https://github.com/crozynski/comicneue
+The license texts and source checksums are included in that directory.

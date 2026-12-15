@@ -1,0 +1,29 @@
+{
+  "ComicNeue-Regular.woff2": {
+    "source": "https://github.com/crozynski/comicneue/releases/tag/2.51",
+    "archive_sha256": "746036c97f2e73012734ef9630c0f0253abfe45f038f16119e74497270945740",
+    "path": "Fonts/TTF/ComicNeue/ComicNeue-Regular.ttf",
+    "license": "OFL-1.1",
+    "license_file": "OFL-ComicNeue.txt"
+  },
+  "ComicNeue-Bold.woff2": {
+    "source": "https://github.com/crozynski/comicneue/releases/tag/2.51",
+    "archive_sha256": "746036c97f2e73012734ef9630c0f0253abfe45f038f16119e74497270945740",
+    "path": "Fonts/TTF/ComicNeue/ComicNeue-Bold.ttf",
+    "license": "OFL-1.1",
+    "license_file": "OFL-ComicNeue.txt"
+  },
+  "MaoKenTangYuan-Regular.woff2": {
+    "source": "https://github.com/nbtca/HuaJiBot.NET/blob/70076f2/src/HuaJiBot.NET/Utils/Fonts/Assets/MaoKenTangYuan.ttf",
+    "version": "0.12beta;MAOK;MaoKenTangYuan-beta0.12;20210702",
+    "license": "OFL-1.1",
+    "license_file": "OFL-MaoKenTangYuan.txt"
+  },
+  "MaoKenTangYuan-Bold.woff2": {
+    "source": "https://github.com/nbtca/HuaJiBot.NET/blob/70076f2/src/HuaJiBot.NET/Utils/Fonts/Assets/MaoKenTangYuanBold.ttf",
+    "version": "0.12beta;MAOK;MaoKenTangYuan-beta0.12;20210702",
+    "license": "OFL-1.1",
+    "license_file": "OFL-MaoKenTangYuan.txt"
+  },
+  "conversion": "pyftsubset --unicodes='*' --layout-features='*' --name-IDs='*' --name-languages='*' --no-hinting --flavor=woff2"
+}
