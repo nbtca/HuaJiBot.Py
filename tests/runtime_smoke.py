@@ -130,6 +130,12 @@ async def check():
                 expected,
             ]
             assert all(r.use_markdown_ is False for r in sent)
+        plugin.config["summary"]["provider_id"] = "summary-provider"
+        await plugin.runtime.summary.llm("bot:GroupMessage:test", "text", "prompt")
+        assert (
+            context.llm_generate.await_args.kwargs["chat_provider_id"]
+            == "summary-provider"
+        )
 
         calendar_text = "学习会\nhttps://meeting.tencent.com/dm/example"
         from huaji_port.huaji.services import detail_text, next_text, schedule_text

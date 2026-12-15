@@ -58,6 +58,7 @@ def config(extra=None):
         {"minecraft_clients": [{"address": "http://invalid", "groups": []}]},
         {"unknown": True},
         {"summary": {"enabled": "yes"}},
+        {"summary": {"provider_id": 1}},
     ],
 )
 def test_config_rejects_unsafe_or_invalid(extra):

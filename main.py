@@ -132,7 +132,9 @@ class HuajiPlugin(Star):
             return True
 
         async def llm(origin, text, prompt):
-            provider = await self.context.get_current_chat_provider_id(umo=origin)
+            provider = self.config["summary"][
+                "provider_id"
+            ] or await self.context.get_current_chat_provider_id(umo=origin)
             response = await self.context.llm_generate(
                 chat_provider_id=provider, prompt=text, system_prompt=prompt
             )
