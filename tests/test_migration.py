@@ -492,3 +492,33 @@ async def test_delivery_loop_drains_backlog_and_wakes_on_enqueue(tmp_path):
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         await runtime.close()
+
+
+@pytest.mark.asyncio
+async def test_ticket_requests_overlap_within_bound():
+    active = peak = 0
+
+    async def fetch(url):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.01)
+        active -= 1
+        if "status=accepted" in url:
+            return [
+                {"eventId": i, "gmtCreate": "2026-11-01T00:00:00+08:00"}
+                for i in range(20)
+            ]
+        if "status=" in url:
+            return []
+        return {
+            "eventId": int(url.rsplit("/", 1)[1]),
+            "status": "accepted",
+            "gmtCreate": "2026-11-01T00:00:00+08:00",
+        }
+
+    tickets = await active_tickets(
+        fetch, "https://example.invalid", NOW - timedelta(days=30), concurrency=4
+    )
+    assert sorted(t["eventId"] for t in tickets) == list(range(20))
+    assert peak == 4
