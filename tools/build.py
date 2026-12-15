@@ -31,7 +31,7 @@ FILES = [
     "requirements.txt",
     "_conf_schema.json",
     "README.md",
-    "MIGRATION.md",
+    "docs/migration.md",
     "LICENSE",
     "NOTICE",
     "assets/octicons/LICENSE",
