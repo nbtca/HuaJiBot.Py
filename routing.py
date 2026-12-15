@@ -25,11 +25,19 @@ ALIASES = {
     "ai": "ai",
     "问": "ai",
 }
-PATTERN = r"^/?(?:" + "|".join(map(re.escape, ALIASES)) + r")(?:\s|$)"
+# A typed "@name" is plain text, not a mention. Accept it only before a slash command.
+TEXT_MENTION = r"@\S+\s+(?=/)"
+PATTERN = (
+    r"^(?:"
+    + TEXT_MENTION
+    + r")?/?(?:"
+    + "|".join(map(re.escape, ALIASES))
+    + r")(?:\s|$)"
+)
 
 
 def parse_command(text):
-    text = text.strip().removeprefix("/")
+    text = re.sub("^" + TEXT_MENTION, "", text.strip()).removeprefix("/")
     parts = text.split(maxsplit=1)
     if not parts:
         return None

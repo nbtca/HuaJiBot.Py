@@ -211,8 +211,10 @@ class HuajiPlugin(Star):
                 if command == "summary"
                 else 90
             )
+            started = time.perf_counter()
             async with asyncio.timeout(timeout):
                 result = await self.dispatch(command, argument, event)
+            dispatched = time.perf_counter()
             # Send before returning, so stop_event cannot suppress the response.
             if len(result) > 15000:
                 result = "结果超过单次回复上限，请缩小查询范围或提高工单查询起始日期。"
@@ -221,6 +223,12 @@ class HuajiPlugin(Star):
                 if command in {"next", "schedule"}:
                     reply.use_markdown(False)
                 await event.send(reply)
+            logger.info(
+                "huaji command %s: dispatch %.0f ms, send %.0f ms",
+                command,
+                (dispatched - started) * 1000,
+                (time.perf_counter() - dispatched) * 1000,
+            )
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - isolate third-party provider failures
