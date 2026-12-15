@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 import time
 from datetime import date, datetime, timedelta
 from datetime import time as dt_time
@@ -73,36 +74,107 @@ def notification_allowed(event):
     )
 
 
-def calendar_text(cal, now, days=7, only_next=False):
-    start_window, end_window = sorted((now, now + timedelta(days=days)))
-    events = expand_calendar(cal, start_window, end_window)
+WEEKDAYS = "一二三四五六日"
+URL = re.compile(r"https?://[^\s<>\"]+")
+ANCHOR = re.compile(r'<a href="(.*?)">(.*?)</a>')
+WEEK_RANGE = (-128, 48)
+
+
+def occurrences(cal, start, end):
+    """Return (start, end, event) tuples overlapping [start, end), sorted by start."""
     rows = []
-    for event in events:
+    for event in expand_calendar(cal, start, end):
         if not notification_allowed(event):
             continue
-        start = local_datetime(event.decoded("DTSTART"))
-        end = local_datetime(event.decoded("DTEND", event.decoded("DTSTART")))
-        if days >= 0 and end <= now and start < now:
-            continue
-        all_day = not isinstance(event.decoded("DTSTART"), datetime)
-        when = start.strftime("%m-%d 全天" if all_day else "%m-%d %H:%M")
-        text = f"{when} · {bounded_text(event.get('SUMMARY', '未命名日程'))}"
-        if event.get("LOCATION"):
-            text += f"\n地点：{bounded_text(event.get('LOCATION'))}"
-        if only_next and event.get("DESCRIPTION"):
-            text += f"\n说明：{event.get('DESCRIPTION')}"
-        rows.append((start, text))
+        begin = local_datetime(event.decoded("DTSTART"))
+        finish = local_datetime(event.decoded("DTEND", event.decoded("DTSTART")))
+        if begin < end and (finish > start or finish == begin >= start):
+            rows.append((begin, finish, event))
     rows.sort(key=lambda row: row[0])
+    return rows
+
+
+def week_rows(cal, now, weeks):
+    start, end = sorted((now, now + timedelta(weeks=weeks)))
+    return occurrences(cal, start, end)
+
+
+def day_label(value, now, with_time=True):
+    today = now.date()
+    sunday = today - timedelta(days=today.isoweekday() % 7)
+    weeks = (value.date() - sunday).days // 7
+    weekday = WEEKDAYS[value.weekday()]
+    week = {0: f"周{weekday}", 1: f"下周{weekday}", -1: f"上周{weekday}"}.get(weeks, "")
+    relative = {0: "今天", 1: "明天", 2: "后天"}.get((value.date() - today).days, "")
+    parts = [
+        value.strftime("%m-%d" if value.year == now.year else "%Y-%m-%d"),
+        relative,
+        week,
+        value.strftime("%H:%M") if with_time else "全天",
+    ]
+    return " ".join(part for part in parts if part)
+
+
+def event_block(row, now, brief=False):
+    start, end, event = row
+    all_day = not isinstance(event.decoded("DTSTART"), datetime)
+    if all_day:
+        last = end - timedelta(days=1) if end > start else start
+        when = day_label(start, now, False)
+        if last.date() != start.date():
+            when += " ~ " + day_label(last, now, False)
+    elif end.date() != start.date():
+        when = f"{day_label(start, now)} ~ {day_label(end, now)}"
+    elif end != start:
+        when = f"{day_label(start, now)} ~ {end:%H:%M}"
+    else:
+        when = day_label(start, now)
+    indent = "    " if brief else ""
+    lines = [when]
+    if summary := str(event.get("SUMMARY", "")).strip():
+        lines.append(f"{indent}概要：{bounded_text(summary)}")
+    if location := str(event.get("LOCATION", "")).strip():
+        lines.append(f"{indent}地点：{bounded_text(location)}")
+    description = str(event.get("DESCRIPTION", "")).strip()
+    if brief:
+        if url := URL.search(description):
+            lines.append(f"{indent}链接：{url.group()}")
+    elif description:
+        description = (
+            description.replace("\r", "").replace("<br>", "\n").replace("\n\n", "\n")
+        )
+        description = ANCHOR.sub(
+            lambda m: f" {m[1]} " if m[1] == m[2] else f"[链接：{m[2]} ]({m[1]})",
+            description,
+        )
+        lines.append(f"描述：{description}")
+    return "\n".join(lines)
+
+
+def schedule_text(cal, now, weeks=1):
+    rows = week_rows(cal, now, weeks)
+    span = f"近{weeks}周" if weeks > 0 else f"过去{-weeks}周"
     if not rows:
-        return f"{'未来' if days >= 0 else '过去'} {abs(days)} 天没有日程。"
-    selected = rows[:1] if only_next else rows
-    result = (
-        "最近日程"
-        if only_next
-        else f"{'未来' if days >= 0 else '过去'} {abs(days)} 天日程"
+        return f"{span}没有日程"
+    listing = "\n\n".join(
+        f"#{index} {event_block(row, now, True)}" for index, row in enumerate(rows, 1)
     )
-    result += "\n" + "\n\n".join(row[1] for row in selected)
-    return result
+    hint = "" if weeks == 1 else f" {weeks}"
+    return f"{span}的日程：\n{listing}\n\n发送「日程详情 序号{hint}」查看详细信息"
+
+
+def next_text(cal, now):
+    rows = occurrences(cal, now, now + timedelta(days=14))
+    return event_block(rows[0], now) if rows else "没有日程"
+
+
+def detail_text(cal, now, index, weeks=1):
+    rows = week_rows(cal, now, weeks)
+    if not rows:
+        return "没有日程"
+    if not 1 <= index <= len(rows):
+        return f"序号超出范围 [1,{len(rows)}]"
+    return f"#{index} {event_block(rows[index - 1], now)}"
 
 
 def expand_calendar(cal, start_window, end_window):
@@ -234,13 +306,14 @@ class Services:
             self.parsed = (time.monotonic(), cal)
             return cal
 
-    async def calendar(self, days=7, only_next=False):
+    async def calendar(self, render, *args):
         if not self.config.get("calendar_enabled", False):
             return "日程功能未启用。"
-        cal = await self.calendar_data()
-        return await asyncio.to_thread(
-            calendar_text, cal, datetime.now(TZ), days, only_next
-        )
+        try:
+            cal = await self.calendar_data()
+        except (aiohttp.ClientError, TimeoutError, ValueError):
+            return "日历获取失败"
+        return await asyncio.to_thread(render, cal, datetime.now(TZ), *args)
 
     async def minecraft(self, bridge_players=None):
         address = self.config.get("minecraft_address", "").strip()

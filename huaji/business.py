@@ -1,6 +1,7 @@
 """Ports of Calendar filtering, RepairTeam/Saturday and event text formatting."""
 
 import asyncio
+import re
 from datetime import datetime, timedelta
 
 from .services import bounded_text, local_datetime, notification_allowed
@@ -143,14 +144,62 @@ def calendar_matches(event, rule):
     return hit if mode == "whitelist" else not hit if mode == "blacklist" else True
 
 
-def event_text(event):
-    start = local_datetime(event.decoded("DTSTART"))
-    label = (
-        start.strftime("%m-%d %H:%M")
-        if isinstance(event.decoded("DTSTART"), datetime)
-        else start.strftime("%m-%d 全天")
+RESPONSIBLE = re.compile(r"(?:负责人|责任人)[：:]\s*([^\n\r）),，]*)", re.IGNORECASE)
+NUMBERS = "1️⃣ 2️⃣ 3️⃣ 4️⃣ 5️⃣ 6️⃣ 7️⃣ 8️⃣ 9️⃣ 🔟".split()
+SIGNATURE = "—— 社团事务提醒机器人 🤖"
+
+
+def responsible(event):
+    match = RESPONSIBLE.search(str(event.get("DESCRIPTION", "")))
+    return match[1].strip()[:20] if match else ""
+
+
+def affair(event):
+    name = str(event.get("SUMMARY", "")) or "未命名事务"
+    owner = responsible(event)
+    return name + (f"（负责人：{owner}）" if owner else "")
+
+
+def start_reminder(start, event):
+    return "\n".join(
+        [
+            f"日程提醒（{start:%m-%d %H:%M}）：",
+            f"{event.get('SUMMARY', '')} {event.get('LOCATION', '')}",
+            str(event.get("DESCRIPTION", "")),
+            "将于 60 分钟后开始",
+        ]
     )
-    return f"{label} {event.get('SUMMARY', '未命名日程')}\n{event.get('LOCATION', '')}\n{event.get('DESCRIPTION', '')}".strip()
+
+
+def end_reminder(end, event):
+    return "\n".join(
+        [
+            f"日程提醒（{end:%m-%d %H:%M}）：",
+            f"{event.get('SUMMARY', '')} {event.get('LOCATION', '')}",
+            "预计于 5 分钟后结束",
+        ]
+    )
+
+
+def weekly_digest(now, rows):
+    lines = [
+        f"📢 社团事务一周预告（{now:%m月%d日}～{now + timedelta(days=7):%m月%d日}）",
+        "以下事务将在一周内到期，请相关负责人提前准备：",
+        "",
+    ]
+    for index, event in enumerate(rows, 1):
+        number = NUMBERS[index - 1] if index <= len(NUMBERS) else f"{index}."
+        start = local_datetime(event.decoded("DTSTART"))
+        lines.append(f"{number} [{start:%m月%d日}] {affair(event)}")
+    lines += ["", "✅ 请大家合理安排时间，确保事项按时完成。", SIGNATURE]
+    return "\n".join(lines)
+
+
+def daily_digest(tomorrow, rows):
+    lines = ["⏰ 临期提醒", f"明天（{tomorrow:%m月%d日}）截止的社团事务：", ""]
+    lines += [f"• {affair(event)}" for event in rows]
+    lines += ["", "请务必在截止前完成相关工作！", SIGNATURE]
+    return "\n".join(lines)
 
 
 def calendar_notifications(events, rules, now, club):
@@ -164,36 +213,33 @@ def calendar_notifications(events, rules, now, club):
             start = local_datetime(event.decoded("DTSTART"))
             if not isinstance(event.decoded("DTSTART"), datetime):
                 continue
-            points = [("start", start - timedelta(minutes=60), "将在 60 分钟后开始")]
+            points = [
+                ("start", start - timedelta(minutes=60), start_reminder(start, event))
+            ]
             if event.get("DTEND"):
+                end = local_datetime(event.decoded("DTEND"))
                 points.append(
-                    (
-                        "end",
-                        local_datetime(event.decoded("DTEND")) - timedelta(minutes=5),
-                        "预计 5 分钟后结束",
-                    )
+                    ("end", end - timedelta(minutes=5), end_reminder(end, event))
                 )
-            for kind, due, label in points:
+            for kind, due, text in points:
                 if now - timedelta(minutes=2) <= due <= now + timedelta(minutes=15):
                     key = f"calendar:{event.get('UID')}:{start.isoformat()}:{kind}:{origin}"
-                    yield (
-                        key,
-                        origin,
-                        f"日程提醒：{label}\n{event_text(event)}",
-                        due.timestamp(),
-                    )
+                    yield key, origin, text, due.timestamp()
         tomorrow = now.date() + timedelta(days=1)
         if club.get("daily", False) and now.hour == club.get("daily_hour", 9):
-            rows = [
-                e
-                for e in matched
-                if local_datetime(e.decoded("DTSTART")).date() == tomorrow
-            ]
+            rows = sorted(
+                (
+                    e
+                    for e in matched
+                    if local_datetime(e.decoded("DTSTART")).date() == tomorrow
+                ),
+                key=lambda e: local_datetime(e.decoded("DTSTART")),
+            )
             if rows:
                 yield (
                     f"club:daily:{now.date()}:{origin}",
                     origin,
-                    "【明天截止】\n" + "\n\n".join(map(event_text, rows)),
+                    daily_digest(tomorrow, rows),
                     now.timestamp(),
                 )
         # .NET Sunday=0; Python Monday=0.
@@ -202,16 +248,21 @@ def calendar_notifications(events, rules, now, club):
             and (now.weekday() + 1) % 7 == club.get("weekly_day", 1)
             and now.hour == club.get("weekly_hour", 9)
         ):
-            rows = [
-                e
-                for e in matched
-                if now <= local_datetime(e.decoded("DTSTART")) < now + timedelta(days=7)
-            ]
+            rows = sorted(
+                (
+                    e
+                    for e in matched
+                    if now
+                    <= local_datetime(e.decoded("DTSTART"))
+                    < now + timedelta(days=7)
+                ),
+                key=lambda e: local_datetime(e.decoded("DTSTART")),
+            )
             if rows:
                 yield (
                     f"club:weekly:{now.date()}:{origin}",
                     origin,
-                    "【社团事务一周预告】\n" + "\n\n".join(map(event_text, rows)),
+                    weekly_digest(now, rows),
                     now.timestamp(),
                 )
 

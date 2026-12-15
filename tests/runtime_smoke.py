@@ -99,9 +99,12 @@ async def check():
         from astrbot.api.event import AstrMessageEvent
 
         calendar_text = "学习会\nhttps://meeting.tencent.com/dm/example"
+        from huaji_port.huaji.services import detail_text, next_text, schedule_text
+
         for command, args, kwargs in (
-            ("最近日程", (30,), {"only_next": True}),
-            ("日程", (7,), {}),
+            ("最近日程", (next_text,), {}),
+            ("日程", (schedule_text, 1), {}),
+            ("日程详情 2 -1", (detail_text, 2, -1), {}),
         ):
             e = event(command, command)
             e.plain_result = AstrMessageEvent.plain_result.__get__(e)
