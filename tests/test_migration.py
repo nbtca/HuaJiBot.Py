@@ -471,3 +471,24 @@ END:VCALENDAR"""
     assert len([e for e in events if str(e["UID"]) == "all-day"]) == 3
     dst = sorted(e.decoded("DTSTART") for e in events if str(e["UID"]) == "dst")
     assert [t.hour for t in dst] == [21, 22, 22]
+
+
+@pytest.mark.asyncio
+async def test_delivery_loop_drains_backlog_and_wakes_on_enqueue(tmp_path):
+    send = AsyncMock(return_value=True)
+    runtime = Runtime(config(), None, tmp_path, send, None, lambda _: None)
+    runtime.enqueue("one", ORIGIN, "a")
+    runtime.enqueue("two", ORIGIN, "b")
+    task = asyncio.create_task(runtime.delivery_loop())
+    try:
+        async with asyncio.timeout(1):
+            while send.await_count < 2:
+                await asyncio.sleep(0.01)
+        runtime.enqueue("three", ORIGIN, "c")
+        async with asyncio.timeout(1):
+            while send.await_count < 3:
+                await asyncio.sleep(0.01)
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await runtime.close()
