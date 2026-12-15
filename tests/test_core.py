@@ -21,6 +21,8 @@ from state import State
         ("公告 多词 公告内容", ("announce", "多词 公告内容")),
         ("日程\t2", ("schedule", "2")),
         ("ai hello world", ("ai", "hello world")),
+        ("@nbtca-claw /最近日程", ("next", "")),
+        ("@bot  /日程 2", ("schedule", "2")),
     ],
 )
 def test_commands(text, result):
@@ -43,6 +45,9 @@ def test_commands(text, result):
         "滑稽帮助",
         "hj",
         "滑稽",
+        "@someone 日程",
+        "@someone /未知命令",
+        "@someone",
     ],
 )
 def test_chat_does_not_trigger(text):
