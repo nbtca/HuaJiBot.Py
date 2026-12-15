@@ -189,7 +189,7 @@ async def test_panel_event_changes_override_legacy_command_and_survive_reload(tm
         ),
         lambda r: r["repair"]["threshold_days"].update(open=float("nan")),
         lambda r: r["repair"].update(since="2026-11-12T09:00:00"),
-        lambda r: r["repair"].update(since=""),
+        lambda r: r["repair"].update(reminder_enabled=True, since=""),
         lambda r: r["summary"].update(minute=True),
         lambda r: r["summary"].update(sessions=[ORIGIN, ORIGIN]),
         lambda r: r["summary"].update(system_prompt="overwrite secret"),

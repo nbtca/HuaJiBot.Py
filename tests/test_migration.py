@@ -5,7 +5,7 @@ import json
 import struct
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import aiohttp
 import pytest
@@ -14,7 +14,9 @@ from huaji_port.huaji.business import (
     active_tickets,
     calendar_notifications,
     github_targets,
+    repair_event,
     stalled,
+    ticket_digest,
 )
 from huaji_port.huaji.configuration import normalize
 from huaji_port.huaji.runtime import Runtime
@@ -614,3 +616,156 @@ async def test_fetch_shares_one_download_per_url():
     assert peak == 2
     assert await services.fetch("https://a") == b"https://a"
     assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_tickets_without_since_include_old_tickets():
+    async def fetch(url):
+        if "status=accepted" in url and "offset=0" in url:
+            return [
+                {"eventId": 711, "gmtCreate": "2026-05-15T14:00:10+08:00"},
+                {"eventId": 508, "gmtCreate": "2025-06-06T16:25:04+08:00"},
+            ]
+        if "status=" in url:
+            return []
+        return {
+            "eventId": int(url.rsplit("/", 1)[1]),
+            "status": "accepted",
+            "gmtCreate": "2025-06-06T16:25:04+08:00",
+        }
+
+    everything = await active_tickets(fetch, "https://example.invalid")
+    recent = await active_tickets(
+        fetch, "https://example.invalid", datetime(2026, 1, 1, tzinfo=TZ)
+    )
+    assert [t["eventId"] for t in everything] == [711, 508]
+    assert [t["eventId"] for t in recent] == [711]
+
+
+def ticket(event_id, status, model, problem, member, idle):
+    return {
+        "eventId": event_id,
+        "status": status,
+        "model": model,
+        "problem": problem,
+        "member": {"alias": member} if member else None,
+        "last_activity": NOW - idle,
+    }
+
+
+def test_ticket_digest_matches_dotnet_layout():
+    text = ticket_digest(
+        "【维修工单提醒】3 张工单卡住了",
+        [
+            ticket(785, "committed", "小新14", "清灰", None, timedelta(days=3.5)),
+            ticket(801, "open", "拯救者", "换硅脂", None, timedelta(days=2.2)),
+            ticket(790, "accepted", "天选4", "清灰", "Skillful Li", timedelta(days=5)),
+            ticket(9, "open", None, "蓝屏", None, timedelta(hours=3)),
+        ],
+        NOW,
+    )
+    assert text == (
+        "【维修工单提醒】3 张工单卡住了\n"
+        "待接单：\n"
+        "  #801 拯救者 · 换硅脂 · 已 2 天\n"
+        "  #9 蓝屏 · 不到 1 天\n"
+        "已接单未提交：\n"
+        "  #790 天选4 · 清灰 · Skillful Li · 已 5 天\n"
+        "待审核：\n"
+        "  #785 小新14 · 清灰 · 已 3 天\n"
+        "去处理：https://nbtca.space/repair/admin"
+    )
+
+
+def test_repair_event_shows_member_time_and_ticket_link():
+    body = {
+        "event_id": 900001,
+        "action": "create",
+        "member_id": "",
+        "member_alias": "张三",
+        "gmt_create": "2026-09-21T03:45:53Z",
+        "model": "ThinkPad",
+        "problem": "无法开机",
+        "description": "进水了",
+    }
+    assert repair_event(body) == (
+        "【维修 #900001】新报修\n"
+        "张三 · 09-21 11:45\n"
+        "机型：ThinkPad\n"
+        "问题：无法开机\n"
+        "说明：进水了\n"
+        "去处理：https://nbtca.space/repair/admin?eventid=900001"
+    )
+    assert repair_event({"event_id": 7, "action": "close", "member_id": "m1"}) == (
+        "【维修 #7】审核通过，已结单\nm1\n"
+        "去处理：https://nbtca.space/repair/admin?eventid=7"
+    )
+
+
+def ticket_runtime(tmp_path, fetch, **repair):
+    cfg = config({"repair": {"reminder_sessions": [ORIGIN], **repair}})
+    cfg["tickets_enabled"] = True
+    services = SimpleNamespace(http=None, fetch=AsyncMock(side_effect=fetch))
+    return Runtime(cfg, services, tmp_path, AsyncMock(), None, lambda _: None)
+
+
+async def saturday(url, ttl):
+    if "status=open" in url and "offset=0" in url:
+        return json.dumps([{"eventId": 3, "gmtCreate": "2020-01-01T00:00:00+08:00"}])
+    if "status=" in url:
+        return "[]"
+    return json.dumps(
+        {"eventId": 3, "status": "open", "gmtCreate": "2020-01-01T00:00:00+08:00"}
+    )
+
+
+@pytest.mark.asyncio
+async def test_ticket_command_lists_all_tickets_only_in_reminder_sessions(tmp_path):
+    runtime = ticket_runtime(tmp_path, saturday)
+    reply = await runtime.ticket_reply(ORIGIN)
+    assert reply.startswith("【维修工单】进行中 1 张\n待接单：\n  #3 ")
+    assert await runtime.ticket_reply("test:GroupMessage:other") == ""
+    runtime.store.close()
+
+
+@pytest.mark.asyncio
+async def test_ticket_command_reports_saturday_failure_and_empty(tmp_path):
+    async def down(url, ttl):
+        raise ConnectionError()
+
+    async def empty(url, ttl):
+        return "[]"
+
+    runtime = ticket_runtime(tmp_path, down)
+    assert await runtime.ticket_reply(ORIGIN) == "维修系统暂时无法访问"
+    runtime.services.fetch.side_effect = empty
+    assert await runtime.ticket_reply(ORIGIN) == "没有进行中的工单"
+    runtime.store.close()
+
+
+@pytest.mark.asyncio
+async def test_reminder_keeps_since_filter_and_dotnet_title(tmp_path):
+    runtime = ticket_runtime(
+        tmp_path, saturday, reminder_enabled=True, since="2019-01-01T00:00:00+08:00"
+    )
+    runtime.enqueue = Mock()
+    await runtime.repair_tick(NOW)
+    (_, origin, text), _ = runtime.enqueue.call_args
+    assert origin == ORIGIN
+    assert text.startswith("【维修工单提醒】1 张工单卡住了\n待接单：\n  #3 ")
+    runtime.services.fetch.reset_mock()
+    runtime.config["repair"]["since"] = "2021-01-01T00:00:00+08:00"
+    await runtime.repair_tick(NOW + timedelta(days=1))
+    assert runtime.enqueue.call_count == 1
+    runtime.store.close()
+
+
+@pytest.mark.asyncio
+async def test_ticket_query_needs_no_since_and_reminder_skips_without_it(tmp_path):
+    assert normalize({"allowed_sessions": [ORIGIN], "tickets_enabled": True})[
+        "tickets_enabled"
+    ]
+    runtime = ticket_runtime(tmp_path, saturday, reminder_enabled=True)
+    await runtime.repair_tick(NOW)
+    runtime.services.fetch.assert_not_awaited()
+    runtime.store.close()

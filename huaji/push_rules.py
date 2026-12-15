@@ -225,8 +225,8 @@ def build_candidate(raw_config, document, runtime=None):
         if parsed.tzinfo is None:
             raise ValueError("工单起始日期必须包含时区，例如 +08:00")
     reminder_enabled = flag(repair["reminder_enabled"], "维修超期提醒")
-    if (candidate["tickets_enabled"] or reminder_enabled) and not since:
-        raise ValueError("启用工单查询或超期提醒需要填写起始日期")
+    if reminder_enabled and not since:
+        raise ValueError("启用超期提醒需要填写起始日期")
     thresholds = object_fields(
         repair["threshold_days"], {"open", "accepted", "committed"}, "工单超期天数"
     )

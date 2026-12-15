@@ -55,13 +55,13 @@
           <label class="check"><input id="tickets-enabled" type="checkbox">工单查询</label>
           <label class="check"><input id="repair-enabled" type="checkbox">每日超期提醒</label>
           <label>提醒小时<input id="repair-hour" type="number" min="0" max="23" required></label>
-          <label class="wide">起始时间（含时区）<input id="repair-since" placeholder="2026-01-01T00:00:00+08:00"></label>
+          <label class="wide">超期提醒起始时间（含时区）<input id="repair-since" placeholder="2026-01-01T00:00:00+08:00"></label>
           <label>待接单天数<input id="open-days" type="number" min="0" step="any" required></label>
           <label>已接单天数<input id="accepted-days" type="number" min="0" step="any" required></label>
           <label>待审核天数<input id="committed-days" type="number" min="0" step="any" required></label>
         </div>
         <label>格式化事件目标，逗号或换行分隔<textarea id="repair-events" rows="2"></textarea></label>
-        <label>每日超期提醒目标，逗号或换行分隔<textarea id="repair-targets" rows="2"></textarea></label>
+        <label>工单查询与每日超期提醒群，逗号或换行分隔<textarea id="repair-targets" rows="2"></textarea></label>
         <label>原始 JSON 事件目标（可留空）<input id="repair-raw" list="sessions"></label>
       </fieldset>
       <fieldset>

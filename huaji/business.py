@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 
 from .services import bounded_text, local_datetime, notification_allowed
 
+PORTAL_URL = "https://nbtca.space/repair/admin"
 STAGES = {"open": "待接单", "accepted": "已接单未提交", "committed": "待审核"}
 ACTIONS = {
     "create": "新报修",
@@ -26,8 +27,13 @@ def timestamp(value):
     return local_datetime(datetime.fromisoformat(str(value).replace("Z", "+00:00")))
 
 
-async def active_tickets(fetch_json, base, since, max_pages=200, concurrency=8):
-    """Read all active pages and detail records; failures do not pretend completeness."""
+def ticket_url(event_id):
+    return f"{PORTAL_URL}?eventid={event_id}"
+
+
+async def active_tickets(fetch_json, base, since=None, max_pages=200, concurrency=8):
+    """Read all active pages and detail records, keeping only tickets created at or
+    after since when it is given; failures do not pretend completeness."""
     base = base.rstrip("/")
     limit = asyncio.Semaphore(concurrency)
 
@@ -46,7 +52,7 @@ async def active_tickets(fetch_json, base, since, max_pages=200, concurrency=8):
             ids += [
                 int(item["eventId"])
                 for item in page
-                if timestamp(item["gmtCreate"]) >= since
+                if since is None or timestamp(item["gmtCreate"]) >= since
             ]
             if len(page) < 50:
                 return ids
@@ -93,10 +99,8 @@ def stalled(tickets, now, thresholds):
     ]
 
 
-def ticket_digest(tickets, now, title="维修工单", portal="https://repair.nbtca.space"):
-    if not tickets:
-        return "没有进行中的工单"
-    lines = [f"【{title}】{len(tickets)} 张"]
+def ticket_digest(title, tickets, now):
+    lines = [title]
     for status, label in STAGES.items():
         items = sorted(
             (t for t in tickets if t["status"] == status),
@@ -115,23 +119,28 @@ def ticket_digest(tickets, now, title="维修工单", portal="https://repair.nbt
                 f"已 {age} 天" if age else "不到 1 天",
             ]
             lines.append(
-                f"#{t['eventId']} " + " · ".join(bounded_text(x) for x in fields if x)
+                f"  #{t['eventId']} " + " · ".join(bounded_text(x) for x in fields if x)
             )
-    return "\n".join(lines + [f"去处理：{portal}"])
+    return "\n".join(lines + [f"去处理：{PORTAL_URL}"])
 
 
 def repair_event(data):
-    lines = [
-        f"【维修 #{data.get('event_id', '?')}】{ACTIONS.get(data.get('action'), data.get('action', '未知动作'))}"
-    ]
-    for label, key in [
-        ("操作人", "member_alias"),
-        ("机型", "model"),
-        ("问题", "problem"),
-        ("说明", "description"),
-    ]:
+    event_id = data.get("event_id", "?")
+    action = data.get("action", "未知动作")
+    lines = [f"【维修 #{event_id}】{ACTIONS.get(action, action)}"]
+    try:
+        when = timestamp(data.get("gmt_create")).strftime("%m-%d %H:%M")
+    except (ValueError, TypeError):
+        when = ""
+    member = data.get("member_alias") or data.get("member_id")
+    byline = " · ".join(bounded_text(x, 80) for x in (member, when) if x)
+    if byline:
+        lines.append(byline)
+    for label, key in [("机型", "model"), ("问题", "problem"), ("说明", "description")]:
         if data.get(key):
             lines.append(f"{label}：{bounded_text(data[key], 800)}")
+    if type(event_id) is int:
+        lines.append(f"去处理：{ticket_url(event_id)}")
     return "\n".join(lines)
 
 

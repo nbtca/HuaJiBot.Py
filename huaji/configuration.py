@@ -185,6 +185,4 @@ def normalize(raw):
         or not 1 <= result["repair"]["max_pages"] <= 1000
     ):
         raise ValueError("Invalid weekday or pagination limit")
-    if result.get("tickets_enabled") and not result["repair"]["since"]:
-        raise ValueError("启用工单查询必须配置 repair.since")
     return result
