@@ -13,11 +13,32 @@ from .huaji.push_rules import PushRulesPanel, RulesConflict
 from .huaji.qq_delivery import QQGroupDelivery
 from .huaji.routing import PATTERN, Gate, parse_command
 from .huaji.runtime import Runtime
-from .huaji.services import TZ, Services
+from .huaji.services import (
+    TZ,
+    WEEK_RANGE,
+    Services,
+    detail_text,
+    next_text,
+    schedule_text,
+)
+
+
+def parse_weeks(text):
+    """Return the week count, or the reply text for invalid input."""
+    try:
+        weeks = int(text or "1")
+    except ValueError:
+        return "参数错误"
+    low, high = WEEK_RANGE
+    if not low <= weeks <= high:
+        return f"超出范围 [{low},{high}] "
+    return weeks
+
 
 HELP = """【日常查询】
 • 日程 [周数] (schedule)：查看社团日程，默认未来 1 周，负数查过去
-• 最近日程 (next)：查看未来 30 天内最近一项日程
+• 最近日程 (next)：查看最近一次日程详细信息
+• 日程详情 <序号> [周数] (detail)：查看日程列表中指定序号的详细信息
 • 工单 (tickets)：查看进行中的维修工单
 • 总结 [今天|昨天|前天] (summary)：生成群聊总结，默认昨天
 • 问 <问题> / ai <问题>：向 AI 提问
@@ -198,12 +219,18 @@ class HuajiPlugin(Star):
         event.should_call_llm(False)
         event.stop_event()
         message_id = str(getattr(event.message_obj, "message_id", "") or "")
-        if not self.gate.enter(
+        wait = self.gate.enter(
             origin,
             event.get_sender_id(),
             message_id,
             max(0, int(self.config.get("cooldown_seconds", 10))),
-        ):
+        )
+        if wait is None:
+            return
+        if wait is not True:
+            await event.send(
+                event.plain_result(f"我知道你很急，但是你先别急，{wait:.0f}秒后再逝")
+            )
             return
         try:
             command, argument = parsed
@@ -221,7 +248,7 @@ class HuajiPlugin(Star):
                 result = "结果超过单次回复上限，请缩小查询范围或提高工单查询起始日期。"
             for offset in range(0, len(result), 3000):
                 reply = event.plain_result(result[offset : offset + 3000])
-                if command in {"next", "schedule"}:
+                if command in {"next", "schedule", "detail"}:
                     reply.use_markdown(False)
                 await event.send(reply)
             logger.info(
@@ -261,19 +288,22 @@ class HuajiPlugin(Star):
                 + str(self.runtime.store.counts() if self.runtime else {})
             )
         if command == "schedule":
-            try:
-                weeks = int(argument or "1")
-            except ValueError:
-                return "用法：日程 [整数周数]，如 日程 2 或 日程 -1"
-            if not -128 <= weeks <= 48:
-                return "周数超出范围 [-128,48]。"
-            return await self.services.calendar(weeks * 7)
+            weeks = parse_weeks(argument)
+            if isinstance(weeks, str):
+                return weeks
+            return await self.services.calendar(schedule_text, weeks)
         if command == "next":
-            return (
-                await self.services.calendar(30, only_next=True)
-                if not argument
-                else "用法：最近日程"
-            )
+            if argument:
+                return "用法：最近日程"
+            return await self.services.calendar(next_text)
+        if command == "detail":
+            index, _, rest = argument.partition(" ")
+            if not index.lstrip("-").isdigit():
+                return "请提供日程序号，例如：日程详情 2"
+            weeks = parse_weeks(rest.strip())
+            if isinstance(weeks, str):
+                return weeks
+            return await self.services.calendar(detail_text, int(index), weeks)
         if command == "tickets":
             if not self.config.get("tickets_enabled"):
                 return "工单查询未启用。"
@@ -372,9 +402,9 @@ class HuajiPlugin(Star):
         """
         if not self.runtime or not self.runtime.allowed(event.unified_msg_origin):
             return "该会话未授权。"
-        if not isinstance(weeks, int) or not -128 <= weeks <= 48:
+        if not isinstance(weeks, int) or isinstance(parse_weeks(str(weeks)), str):
             return "周数超出范围。"
-        return await self.services.calendar(weeks * 7)
+        return await self.services.calendar(schedule_text, weeks)
 
     @filter.llm_tool(name="huaji_query")
     async def query_tool(self, event: AstrMessageEvent, kind: str) -> str:

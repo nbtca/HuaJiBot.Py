@@ -1,8 +1,8 @@
 {
   "calendar_reminders": [],
   "club": {
-    "daily": false,
-    "weekly": false,
+    "daily": true,
+    "weekly": true,
     "daily_hour": 9,
     "weekly_hour": 9,
     "weekly_day": 1

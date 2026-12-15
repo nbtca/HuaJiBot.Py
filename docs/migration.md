@@ -4,8 +4,8 @@
 
 | 原模块／源码 | Python 实现 | 验证与差异 |
 |---|---|---|
-| Calendar/PluginMain、RemoteSync、CalendarExtensions | services.py、main.py | 周数范围、历史／最近日程、时区、重复与例外日期；本地用例验证。长输出限制 15000 字，不静默丢弃后半部分 |
-| Calendar/ReminderTask、ClubAffairsReminder | business.py、runtime.py | 60/5 分钟提醒、关键词白黑名单、skip notification、周报／次日提醒；改为持久队列，首次启动只补最近 2 分钟分钟级提醒 |
+| Calendar/PluginMain、RemoteSync、CalendarExtensions | services.py、main.py | 日程、日程详情和最近日程的输出与 .NET 一致：带序号、星期、今天／明天／后天、上周／下周、结束时间和链接，详情会把 `<br>` 和 `<a>` 转成纯文本。同一发送者 10 秒冷却，冷却中回复剩余秒数。有意保留的差异是查询时隐藏 `[skip notification]`、标题含“（待定）”和已取消的日程，.NET 只在提醒里跳过前者。长输出限制 15000 字，不静默丢弃后半部分 |
+| Calendar/ReminderTask、ClubAffairsReminder | business.py、runtime.py | 开始前 60 分钟、结束前 5 分钟提醒，社团周预告和次日提醒默认开启，文案、编号 emoji 和负责人提取与 .NET 的纯文本版本一致。提醒改为持久队列，首次启动只补最近 2 分钟的分钟级提醒 |
 | RepairTeam/SaturdayClient、TicketDigest、TicketReminder | business.py、runtime.py | 活动状态分页、详情、最后活动时间、1/3/2 天阈值、每天提醒；详情失败会报错而非返回不完整总数 |
 | RepairTeam/NsqConnector | transports.py | NSQ V2 IDENTIFY/TLS/AUTH/SUB/RDY/NOP/FIN/REQ、重连；本地协议服务验证心跳与连续收取。TLS 与生产认证仍待真实服务联调 |
 | MessageBridge/Types、Commands、PluginMain | transports.py、runtime.py、main.py | 保持 snake_case 包结构、Bearer 头、群消息转发、玩家列表关联、聊天／进退／死亡／进度事件和管理员开关，新增持久化入服消息回执与离服撤回 |
@@ -24,7 +24,6 @@
 ## 已知差异与验收范围
 
 - GitHub 卡片采用 Pillow、官方 Octicons 和彩色 emoji，支持基础 Markdown 文本排版，完整富文本样式仍有差异。
-- 日程输出保留简化格式，完整星期、相对日期和描述链接排版尚待恢复。
 - 入服回执和离服撤回已经实现，实际送达效果需要按目标群进行进退服验收。
 - 维修原始 NSQ 事件通过 repair.raw_session 配置，可在推送规则视图中编辑。
 - 默认后台配置由部署者填写。NSQ 生产认证、各目标群的收发权限及定时任务需要结合部署环境验收。

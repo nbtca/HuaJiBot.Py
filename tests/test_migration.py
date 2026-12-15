@@ -164,6 +164,68 @@ END:VCALENDAR"""
     assert all("NWDC" not in j[2] for j in tomorrow_jobs)
 
 
+AFFAIRS = """BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:report
+DTSTART:20261106T020000Z
+DTEND:20261106T030000Z
+SUMMARY:提交年度报告
+LOCATION:活动室
+DESCRIPTION:负责人：张三，周五前交
+END:VEVENT
+BEGIN:VEVENT
+UID:poster
+DTSTART:20261109T020000Z
+SUMMARY:海报定稿
+END:VEVENT
+END:VCALENDAR"""
+
+
+def test_reminders_and_club_digests_match_dotnet_text():
+    cal = Calendar.from_ical(AFFAIRS)
+    events = expand_calendar(cal, NOW - timedelta(days=1), NOW + timedelta(days=8))
+    rules = [{"session": ORIGIN, "mode": "all", "keywords": []}]
+    start = datetime(2026, 11, 6, 9, tzinfo=TZ)
+    jobs = list(calendar_notifications(events, rules, start, {}))
+    assert [j[2] for j in jobs] == [
+        "日程提醒（11-06 10:00）：\n提交年度报告 活动室\n负责人：张三，周五前交\n"
+        "将于 60 分钟后开始"
+    ]
+    end = datetime(2026, 11, 6, 10, 55, tzinfo=TZ)
+    assert [j[2] for j in calendar_notifications(events, rules, end, {})] == [
+        "日程提醒（11-06 11:00）：\n提交年度报告 活动室\n预计于 5 分钟后结束"
+    ]
+    club = {
+        "daily": True,
+        "weekly": True,
+        "daily_hour": 12,
+        "weekly_hour": 12,
+        "weekly_day": 4,
+    }
+    texts = {
+        j[0].split(":")[1]: j[2]
+        for j in calendar_notifications(events, rules, NOW, club)
+        if j[0].startswith("club:")
+    }
+    assert texts["daily"] == (
+        "⏰ 临期提醒\n明天（11月06日）截止的社团事务：\n\n"
+        "• 提交年度报告（负责人：张三）\n\n"
+        "请务必在截止前完成相关工作！\n—— 社团事务提醒机器人 🤖"
+    )
+    assert texts["weekly"] == (
+        "📢 社团事务一周预告（11月05日～11月12日）\n"
+        "以下事务将在一周内到期，请相关负责人提前准备：\n\n"
+        "1️⃣ [11月06日] 提交年度报告（负责人：张三）\n"
+        "2️⃣ [11月09日] 海报定稿\n\n"
+        "✅ 请大家合理安排时间，确保事项按时完成。\n—— 社团事务提醒机器人 🤖"
+    )
+
+
+def test_club_digests_default_on_like_dotnet():
+    assert config()["club"]["daily"] and config()["club"]["weekly"]
+
+
 @pytest.mark.asyncio
 async def test_history_scope_midnight_summary_and_cleanup(tmp_path):
     store = State(tmp_path / "s.db")

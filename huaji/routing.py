@@ -14,6 +14,8 @@ ALIASES = {
     "schedule": "schedule",
     "最近日程": "next",
     "next": "next",
+    "日程详情": "detail",
+    "detail": "detail",
     "工单": "tickets",
     "tickets": "tickets",
     "查询": "mc",
@@ -53,19 +55,18 @@ class Gate:
         self.seen = {}
 
     def enter(self, origin, sender, message_id, cooldown):
+        """Return True to admit, None to drop silently, or the seconds left in cooldown."""
         now = time.monotonic()
         self.seen = {k: v for k, v in self.seen.items() if now - v < 300}
         self.last = {k: v for k, v in self.last.items() if now - v < max(300, cooldown)}
         key = (origin, message_id)
-        if message_id and key in self.seen:
-            return False
-        if (
-            origin in self.busy
-            or now - self.last.get((origin, sender), -1e10) < cooldown
-        ):
-            return False
+        if message_id and key in self.seen or origin in self.busy:
+            return None
         if message_id:
             self.seen[key] = now
+        waited = now - self.last.get((origin, sender), -1e10)
+        if waited < cooldown:
+            return cooldown - waited
         self.last[(origin, sender)] = now
         self.busy.add(origin)
         return True

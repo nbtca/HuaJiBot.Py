@@ -5,8 +5,8 @@ from urllib.parse import urlsplit
 DEFAULT_EXTENSIONS = {
     "calendar_reminders": [],
     "club": {
-        "daily": False,
-        "weekly": False,
+        "daily": True,
+        "weekly": True,
         "daily_hour": 9,
         "weekly_hour": 9,
         "weekly_day": 1,

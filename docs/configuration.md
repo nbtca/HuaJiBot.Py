@@ -36,7 +36,7 @@ Docker Compose 通过 `./data:/AstrBot/data` 挂载数据目录。可在宿主�
 }
 ```
 
-`calendar_reminders.mode` 为 `all` / `whitelist` / `blacklist`，匹配标题、说明、地点。`[skip notification]` 不触发提醒；全天事件不发送分钟级提醒，但仍可进入周报／次日提醒。`club.weekly_day` 与 .NET 一致：周日 0、周一 1。
+`calendar_reminders.mode` 为 `all` / `whitelist` / `blacklist`，匹配标题、说明、地点。`[skip notification]` 不触发提醒；全天事件不发送分钟级提醒，但仍可进入周报／次日提醒。`club.daily` 和 `club.weekly` 默认开启，与 .NET 一致。`club.weekly_day` 也沿用 .NET 的编号：周日 0、周一 1。
 
 `summary.enabled` 才记录群消息，仅记录列出的会话；默认保留 7 天。`summary.scheduled` 控制定时发送，默认北京时间 00:00 总结昨天；一小时内最多重试 3 次，失败次数跨重启保留。群历史无法从 QQ 补取，开启之前的消息不在总结范围内。
 
