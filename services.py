@@ -179,7 +179,7 @@ class Services:
         self.config = config
         self.http = None
         self.cache = {}
-        self.lock = asyncio.Lock()
+        self.inflight = {}
         self.parsed = None
         self.calendar_lock = asyncio.Lock()
 
@@ -205,15 +205,20 @@ class Services:
         return bytes(content)
 
     async def fetch(self, url, ttl=60):
-        async with self.lock:
-            cached = self.cache.get(url)
-            if cached and time.monotonic() - cached[0] < ttl:
-                return cached[1]
-            raw = await self.download(url)
-            if len(self.cache) >= 100:
-                self.cache.clear()
-            self.cache[url] = (time.monotonic(), raw)
-            return raw
+        cached = self.cache.get(url)
+        if cached and time.monotonic() - cached[0] < ttl:
+            return cached[1]
+        # Concurrent callers for the same URL share one download.
+        task = self.inflight.get(url)
+        if task is None:
+            task = asyncio.ensure_future(self.download(url))
+            self.inflight[url] = task
+            task.add_done_callback(lambda _: self.inflight.pop(url, None))
+        raw = await asyncio.shield(task)
+        if len(self.cache) >= 100:
+            self.cache.clear()
+        self.cache[url] = (time.monotonic(), raw)
+        return raw
 
     async def calendar_data(self, max_age=CALENDAR_MAX_AGE):
         """Return the parsed calendar, downloading inline only when none is fresh enough."""

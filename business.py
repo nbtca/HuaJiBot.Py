@@ -1,5 +1,6 @@
 """Ports of Calendar filtering, RepairTeam/Saturday and event text formatting."""
 
+import asyncio
 from datetime import datetime, timedelta
 
 from .services import bounded_text, local_datetime, notification_allowed
@@ -24,34 +25,56 @@ def timestamp(value):
     return local_datetime(datetime.fromisoformat(str(value).replace("Z", "+00:00")))
 
 
-async def active_tickets(fetch_json, base, since, max_pages=200):
+async def active_tickets(fetch_json, base, since, max_pages=200, concurrency=8):
     """Read all active pages and detail records; failures do not pretend completeness."""
-    result = {}
-    for status in STAGES:
+    base = base.rstrip("/")
+    limit = asyncio.Semaphore(concurrency)
+
+    async def bounded(url):
+        async with limit:
+            return await fetch_json(url)
+
+    async def listed(status):
+        ids = []
         for page_index in range(max_pages):
-            page = await fetch_json(
-                f"{base.rstrip('/')}/events?status={status}&order=DESC&limit=50&offset={page_index * 50}"
+            page = await bounded(
+                f"{base}/events?status={status}&order=DESC&limit=50&offset={page_index * 50}"
             )
             if not isinstance(page, list):
                 raise ValueError("Invalid Saturday list")
-            for item in page:
-                if timestamp(item["gmtCreate"]) < since:
-                    continue
-                detail = await fetch_json(
-                    f"{base.rstrip('/')}/events/{int(item['eventId'])}"
-                )
-                if detail.get("status") not in STAGES:
-                    continue  # Ticket may have closed between list and detail requests.
-                last = max(
-                    [timestamp(detail["gmtCreate"])]
-                    + [timestamp(log["gmtCreate"]) for log in detail.get("logs", [])]
-                )
-                result[detail["eventId"]] = {**detail, "last_activity": last}
+            ids += [
+                int(item["eventId"])
+                for item in page
+                if timestamp(item["gmtCreate"]) >= since
+            ]
             if len(page) < 50:
-                break
-        else:
-            raise ValueError("工单分页超过上限，拒绝返回不完整汇总")
-    return list(result.values())
+                return ids
+        raise ValueError("工单分页超过上限，拒绝返回不完整汇总")
+
+    async def detailed(event_id):
+        detail = await bounded(f"{base}/events/{event_id}")
+        if detail.get("status") not in STAGES:
+            return None  # Ticket may have closed between list and detail requests.
+        last = max(
+            [timestamp(detail["gmtCreate"])]
+            + [timestamp(log["gmtCreate"]) for log in detail.get("logs", [])]
+        )
+        return {**detail, "last_activity": last}
+
+    lists = await all_or_first_error(listed(status) for status in STAGES)
+    ids = dict.fromkeys(i for page in lists for i in page)
+    details = await all_or_first_error(detailed(i) for i in ids)
+    return list({t["eventId"]: t for t in details if t is not None}.values())
+
+
+async def all_or_first_error(coroutines):
+    """Await all; on failure cancel the rest and raise the first error unwrapped."""
+    try:
+        async with asyncio.TaskGroup() as group:
+            tasks = [group.create_task(c) for c in coroutines]
+    except ExceptionGroup as errors:
+        raise errors.exceptions[0] from None
+    return [task.result() for task in tasks]
 
 
 def stalled(tickets, now, thresholds):
