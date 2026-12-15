@@ -9,10 +9,12 @@ from contextlib import suppress
 
 import aiohttp
 
+from . import VERSION
+
 SOURCE = {
     "display_name": "QQGroup",
     "name": "HuaJiBot.Py.MessageBridge",
-    "version": "0.6.0",
+    "version": VERSION,
 }
 EVENT_TYPES = {
     "player_chat": "Chat",

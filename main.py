@@ -6,6 +6,7 @@ from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Context, Star, StarTools
 
+from . import VERSION
 from .business import ticket_digest
 from .configuration import normalize
 from .push_rules import PushRulesPanel, RulesConflict
@@ -255,8 +256,9 @@ class HuajiPlugin(Star):
         if command == "help":
             return self.help_text(event.unified_msg_origin)
         if command == "status":
-            return "滑稽插件 v0.6.0\n命令关键词触发；随机回复关闭\n通知队列：" + str(
-                self.runtime.store.counts() if self.runtime else {}
+            return (
+                f"滑稽插件 v{VERSION}\n命令关键词触发；随机回复关闭\n通知队列："
+                + str(self.runtime.store.counts() if self.runtime else {})
             )
         if command == "schedule":
             try:
