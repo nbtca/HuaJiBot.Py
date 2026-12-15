@@ -2,8 +2,8 @@ import hashlib
 import json
 
 import pytest
-from huaji_port.github_bridge import build_post, render_card
-from huaji_port.octicons import DIRECTORY, ICONS, icon_mask
+from huaji_port.huaji.github_bridge import build_post, render_card
+from huaji_port.huaji.octicons import DIRECTORY, ICONS, icon_mask
 from PIL import Image
 
 

@@ -10,18 +10,18 @@ from unittest.mock import AsyncMock
 import aiohttp
 import pytest
 from aiohttp import web
-from huaji_port.business import (
+from huaji_port.huaji.business import (
     active_tickets,
     calendar_notifications,
     github_targets,
     stalled,
 )
-from huaji_port.configuration import normalize
-from huaji_port.runtime import Runtime
-from huaji_port.services import TZ, expand_calendar
-from huaji_port.state import State
-from huaji_port.summaries import Summaries
-from huaji_port.transports import MQClient, NSQConsumer, read_nsq_frame
+from huaji_port.huaji.configuration import normalize
+from huaji_port.huaji.runtime import Runtime
+from huaji_port.huaji.services import TZ, expand_calendar
+from huaji_port.huaji.state import State
+from huaji_port.huaji.summaries import Summaries
+from huaji_port.huaji.transports import MQClient, NSQConsumer, read_nsq_frame
 from icalendar import Calendar
 
 ORIGIN = "test:GroupMessage:group"
@@ -526,7 +526,7 @@ async def test_ticket_requests_overlap_within_bound():
 
 @pytest.mark.asyncio
 async def test_fetch_shares_one_download_per_url():
-    from huaji_port.services import Services
+    from huaji_port.huaji.services import Services
 
     services = Services({})
     calls = []

@@ -8,17 +8,17 @@ from unittest.mock import AsyncMock
 import aiohttp
 import pytest
 from aiohttp import web
-from huaji_port.configuration import normalize
-from huaji_port.github_bridge import (
+from huaji_port.huaji.configuration import normalize
+from huaji_port.huaji.github_bridge import (
     GitHubPresentation,
     build_post,
     push_summary,
     render_card,
     should_broadcast,
 )
-from huaji_port.runtime import Runtime
-from huaji_port.services import Services
-from huaji_port.state import State
+from huaji_port.huaji.runtime import Runtime
+from huaji_port.huaji.services import Services
+from huaji_port.huaji.state import State
 from PIL import Image
 
 ORIGIN = "bot:GroupMessage:test"

@@ -5,9 +5,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from huaji_port.qq_delivery import QQGroupDelivery
-from huaji_port.runtime import Runtime
-from huaji_port.services import Services
+from huaji_port.huaji.qq_delivery import QQGroupDelivery
+from huaji_port.huaji.runtime import Runtime
+from huaji_port.huaji.services import Services
 
 ORIGIN = "bot:GroupMessage:group"
 CONFIG = {"allowed_sessions": [ORIGIN]}
@@ -34,7 +34,7 @@ async def test_query_distinguishes_instances_and_survives_one_offline(monkeypatc
         )
     )
     lookup = AsyncMock(side_effect=[ConnectionError(), server])
-    monkeypatch.setattr("huaji_port.services.JavaServer.async_lookup", lookup)
+    monkeypatch.setattr("huaji_port.huaji.services.JavaServer.async_lookup", lookup)
     services = Services({"minecraft_enabled": True, "minecraft_servers": SERVERS})
     result = await services.minecraft()
     assert "生电服" in result
@@ -56,7 +56,8 @@ async def test_single_address_query_compact_output(monkeypatch):
         )
     )
     monkeypatch.setattr(
-        "huaji_port.services.JavaServer.async_lookup", AsyncMock(return_value=server)
+        "huaji_port.huaji.services.JavaServer.async_lookup",
+        AsyncMock(return_value=server),
     )
     services = Services(
         {"minecraft_enabled": True, "minecraft_address": "mc.example.com:25565"}
@@ -68,7 +69,7 @@ async def test_single_address_query_compact_output(monkeypatch):
 async def test_player_snapshot_and_expiry_when_status_offline(monkeypatch, tmp_path):
     path = tmp_path / "players.json"
     monkeypatch.setattr(
-        "huaji_port.services.JavaServer.async_lookup",
+        "huaji_port.huaji.services.JavaServer.async_lookup",
         AsyncMock(side_effect=ConnectionError),
     )
     services = Services(
@@ -102,7 +103,8 @@ async def test_both_queries_keep_bridge_details_and_send_only_to_bridge(
         )
     )
     monkeypatch.setattr(
-        "huaji_port.services.JavaServer.async_lookup", AsyncMock(return_value=server)
+        "huaji_port.huaji.services.JavaServer.async_lookup",
+        AsyncMock(return_value=server),
     )
     cfg = {
         **CONFIG,

@@ -8,8 +8,8 @@ from unittest.mock import AsyncMock
 import aiohttp
 import pytest
 from aiohttp import web
-from huaji_port.card_assets import CardAssets, CardFont, emoji_key, units
-from huaji_port.github_bridge import (
+from huaji_port.huaji.card_assets import CardAssets, CardFont, emoji_key, units
+from huaji_port.huaji.github_bridge import (
     GitHubPost,
     GitHubPresentation,
     font_path,

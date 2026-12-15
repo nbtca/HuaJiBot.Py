@@ -6,14 +6,14 @@ from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Context, Star, StarTools
 
-from . import VERSION
-from .business import ticket_digest
-from .configuration import normalize
-from .push_rules import PushRulesPanel, RulesConflict
-from .qq_delivery import QQGroupDelivery
-from .routing import PATTERN, Gate, parse_command
-from .runtime import Runtime
-from .services import TZ, Services
+from .huaji import VERSION
+from .huaji.business import ticket_digest
+from .huaji.configuration import normalize
+from .huaji.push_rules import PushRulesPanel, RulesConflict
+from .huaji.qq_delivery import QQGroupDelivery
+from .huaji.routing import PATTERN, Gate, parse_command
+from .huaji.runtime import Runtime
+from .huaji.services import TZ, Services
 
 HELP = """【日常查询】
 • 日程 [周数] (schedule)：查看社团日程，默认未来 1 周，负数查过去
