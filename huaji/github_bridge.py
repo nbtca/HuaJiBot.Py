@@ -7,7 +7,6 @@ import json
 import re
 import time
 from dataclasses import dataclass
-from pathlib import Path
 from urllib.parse import urlsplit
 
 import aiohttp
@@ -118,11 +117,16 @@ class GitHubPost:
     lines: tuple[str, ...]
     footer: str
     url: str
-    stats: str = ""
     color: str = "#58a6ff"
     language: str = ""
     avatar_url: str = ""
     icon: str = ""
+    # Card-only fields; text() does not use them.
+    number: str = ""
+    heading: str = ""
+    commits: tuple[tuple[str, str], ...] = ()
+    changes: tuple[int, int, int] | None = None
+    repo_stats: tuple[tuple[str, str], ...] = ()
 
     def text(self, link=None):
         parts = [f"[{self.repository}] {self.title}", *self.lines, self.footer]
@@ -152,14 +156,17 @@ def build_post(kind, body):
         lines = [f"{sha}  {subject}" for sha, subject in subjects]
         if hidden:
             lines.append(f"…还有 {hidden} 个提交")
-        counts = [
+        counts = tuple(
             sum(len(commit.get(field, [])) for commit in commits)
             for field in ("added", "removed", "modified")
+        )
+        repo_stats = [
+            ("star", str(repo.get("stargazers_count", 0))),
+            ("repo-forked", str(repo.get("forks_count", 0))),
+            ("issue-opened", str(repo.get("open_issues_count", 0))),
         ]
-        license_id = (repo.get("license") or {}).get("spdx_id", "")
-        stats = f"+{counts[0]}  -{counts[1]}  ~{counts[2]}    ★ {repo.get('stargazers_count', 0)}    forks {repo.get('forks_count', 0)}    issues {repo.get('open_issues_count', 0)}"
-        if license_id:
-            stats += "    " + license_id
+        if license_id := (repo.get("license") or {}).get("spdx_id", ""):
+            repo_stats.append(("law", license_id))
         if number:
             icon, color = "git-merge", "#a371f7"
         elif len(commits) == 1:
@@ -172,9 +179,14 @@ def build_post(kind, body):
             lines=tuple(lines),
             footer=f"@{actor} {'merged' if number else 'pushed'} · {branch}",
             url=str(body.get("compare") or repo.get("html_url") or ""),
-            stats=stats,
             icon=icon,
             color=color,
+            number=f"#{number}" if number else "",
+            heading=pr_title if number else "",
+            commits=tuple(subjects)
+            + ((("", f"…还有 {hidden} 个提交"),) if hidden else ()),
+            changes=counts,
+            repo_stats=tuple(repo_stats),
         )
     issue = body["issue"]
     comment = kind == "issue_comment"
@@ -200,6 +212,8 @@ def build_post(kind, body):
         url=str(content.get("html_url") or issue.get("html_url") or ""),
         icon=icon,
         color=color,
+        number=f"#{issue.get('number', '?')}",
+        heading=str(issue.get("title", "")),
     )
 
 
@@ -281,24 +295,15 @@ class GitHubPresentation:
         if not self.config.get("cards_enabled", True):
             return None
         try:
-            selected = font_path(self.config.get("font_path", ""))
-            fonts = {size: CardFont(selected, size) for size in (22, 26, 30, 36)}
-            layout = card_layout(post, fonts)
             visible = "\n".join(
-                [
-                    layout["repository"],
-                    *layout["title"],
-                    *layout["body"],
-                    layout["footer"],
-                    layout["stats"],
-                    post.language,
-                ]
+                [post.repository, post.heading or post.title, *post.lines]
+                + [subject for _, subject in post.commits]
             )
             avatar, emoji_images = await asyncio.gather(
                 self.assets.avatar(post.avatar_url), self.assets.emojis(visible)
             )
             digest = hashlib.sha256(
-                b"card-assets-v4" + repr(post).encode() + (avatar or b"")
+                b"card-assets-v5" + repr(post).encode() + (avatar or b"")
             )
             for value, data in sorted(emoji_images.items()):
                 digest.update(value.encode() + data)
@@ -328,19 +333,6 @@ class GitHubPresentation:
                 path.unlink(missing_ok=True)
 
 
-def font_path(configured=""):
-    choices = [
-        configured,
-        "C:/Windows/Fonts/msyh.ttc",
-        "C:/Windows/Fonts/simhei.ttf",
-        "C:/Windows/Fonts/segoeui.ttf",
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/System/Library/Fonts/Hiragino Sans GB.ttc",
-    ]
-    return next((path for path in choices if path and Path(path).is_file()), None)
-
-
 def plain_markdown(text):
     text = re.sub(r"!\[[^\]]*\]\([^)]*\)", "[图片]", text)
     text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)
@@ -353,96 +345,232 @@ def plain_markdown(text):
     return emoji.emojize(text, language="alias")
 
 
+def words(text):
+    """Split text into ASCII words, whitespace runs, and single other units."""
+    word = ""
+    for value in units(text):
+        if "!" <= value <= "~" or (value.isspace() and word.isspace()):
+            if word.isspace() != value.isspace():
+                yield word
+                word = ""
+            word += value
+            continue
+        if word:
+            yield word
+            word = ""
+        if value.isspace():
+            word = value
+        else:
+            yield value
+    if word:
+        yield word
+
+
 def wrap_text(text, font, width, max_lines):
     lines = []
     for paragraph in plain_markdown(text).splitlines() or [""]:
         line = ""
-        for character in units(paragraph):
-            if line and font.getlength(line + character) > width:
+        for word in words(paragraph):
+            if font.getlength(line + word) <= width:
+                line += word
+            elif word.isspace():
                 lines.append(line)
                 line = ""
-            line += character
+            elif font.getlength(word) <= width:
+                lines.append(line.rstrip())
+                line = word
+            else:
+                for value in units(word):
+                    if line and font.getlength(line + value) > width:
+                        lines.append(line)
+                        line = ""
+                    line += value
         lines.append(line)
     if len(lines) > max_lines:
         lines = lines[:max_lines]
-        last = list(units(lines[-1]))
-        while last and font.getlength("".join(last) + "…") > width:
-            last.pop()
-        lines[-1] = "".join(last) + "…"
+        lines[-1] = fit(lines[-1] + "…", font, width)
     return lines
 
 
-def card_layout(post, fonts):
+def fit(text, font, width):
+    """Truncate text with an ellipsis so it fits on one line."""
+    if font.getlength(text) <= width:
+        return text
+    values = list(units(text.removesuffix("…")))
+    while values and font.getlength("".join(values) + "…") > width:
+        values.pop()
+    return "".join(values).rstrip() + "…"
+
+
+# Layout follows HuaJiBot.NET's CardBuilder: 500 logical px wide, drawn at 2x.
+SCALE = 2
+WIDTH = 500
+GUTTER = 60
+CONTENT_WIDTH = WIDTH - GUTTER - 20
+FOOTER = 52
+MIN_HEIGHT, MAX_HEIGHT = 200, 600
+WHITE, MUTED, FAINT = "#ffffff", "#8b949e", "#6e7681"
+CHANGE_COLORS = ("#2cbe4e", "#eb2431", "#ffc000")
+
+
+def card_fonts(configured="", emoji_images=None):
+    def font(size, bold=False, comic=False):
+        return CardFont(size * SCALE, bold, emoji_images, configured, comic)
+
     return {
-        "repository": wrap_text(post.repository.replace("/", " / "), fonts[36], 910, 1)[
-            0
-        ],
-        "title": wrap_text(post.title, fonts[30], 960, 3),
-        "body": wrap_text("\n".join(post.lines), fonts[26], 960, 18),
-        "footer": wrap_text(post.footer, fonts[22], 910, 1)[0],
-        "stats": wrap_text(post.stats, fonts[22], 970, 1)[0],
+        "title": font(20),
+        "subtitle": font(19, comic=True),
+        "heading": font(20, True),
+        "body": font(16),
+        "sha": font(13),
+        "footer": font(20),
     }
+
+
+def card_rows(post, fonts):
+    """Return content rows; each row is a list of (text, color, font) runs."""
+    width = CONTENT_WIDTH * SCALE
+    heading_font, body, sha = fonts["heading"], fonts["body"], fonts["sha"]
+    rows = []
+    heading = post.heading or post.title
+    if post.number:
+        prefix = post.number + " "
+        lines = wrap_text(prefix + heading, heading_font, width, 3)
+        first = lines[0].removeprefix(prefix)
+        rows.append([(prefix, post.color, heading_font), (first, WHITE, heading_font)])
+        rows += [[(line, WHITE, heading_font)] for line in lines[1:]]
+    elif post.kind == "push":
+        rows.append([(heading, WHITE, heading_font)])
+    for commit, subject in post.commits:
+        if not commit:
+            rows.append([(subject, FAINT, sha)])
+            continue
+        label = commit + "  "
+        room = width - sha.getlength(label)
+        rows.append([(label, FAINT, sha), (fit(subject, body, room), "#c9d1d9", body)])
+    if post.kind != "push":
+        for line in wrap_text("\n".join(post.lines), body, width, 14):
+            rows.append([(line, "#e6edf3", body)])
+    return rows
+
+
+def draw_row(image, position, row):
+    x, y = position
+    size = max(font.size for _, _, font in row)
+    for text, color, font in row:
+        x = font.draw(image, (x, y + round((size - font.size) * 0.75)), text, color)
 
 
 def render_card(post, path, configured_font="", avatar=None, emoji_images=None):
-    selected_font = font_path(configured_font)
-    if selected_font is None:
-        raise ValueError("No card font available")
-    fonts = {
-        size: CardFont(selected_font, size, emoji_images) for size in (22, 26, 30, 36)
-    }
-    layout = card_layout(post, fonts)
-    title, body = layout["title"], layout["body"]
-    height = 290 + len(title) * 44 + len(body) * 36
-    image = Image.new("RGB", (1080, height), "#0d1117")
-    draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle(
-        (12, 12, 1068, height - 12),
-        radius=24,
-        fill="#161b22",
-        outline="#30363d",
-        width=2,
+    fonts = card_fonts(configured_font, emoji_images)
+    rows = card_rows(post, fonts)
+    line_heights = [round(max(f.size for _, _, f in row) * 1.3) for row in rows]
+    top = 76 * SCALE
+    height = min(
+        MAX_HEIGHT * SCALE,
+        max(MIN_HEIGHT * SCALE, top + sum(line_heights) + (FOOTER + 8) * SCALE),
     )
+    image = Image.new("RGB", (WIDTH * SCALE, height), "#000000")
+    draw = ImageDraw.Draw(image)
+    left = GUTTER * SCALE
+
     icon = post.icon or {
         "push": "git-commit",
         "issues": "issue-opened",
         "issue_comment": "comment",
     }.get(post.kind, "git-commit")
-    draw_icon(image, icon, post.color)
-    fonts[36].draw(image, (110, 42), layout["repository"], "#f0f6fc")
-    language = post.language
-    if language:
-        draw.ellipse((54, 107, 66, 119), fill=LANGUAGE_COLORS.get(language, "#8b949e"))
-        fonts[22].draw(image, (78, 96), language, "#8b949e")
-    y = 144
-    for line in title:
-        fonts[30].draw(image, (54, y), line, post.color)
-        y += 44
-    y += 12
-    for line in body:
-        fonts[26].draw(image, (54, y), line, "#c9d1d9")
-        y += 36
-    if post.stats:
-        fonts[22].draw(image, (54, height - 108), layout["stats"], "#8b949e")
-    draw.line((54, height - 76, 1026, height - 76), fill="#30363d")
-    avatar_drawn = False
+    draw_icon(image, icon, post.color, (15 * SCALE, 15 * SCALE), 30 * SCALE)
+
+    changes = []
+    if post.changes:
+        changes = [
+            (f" {sign}{count}", color)
+            for sign, count, color in zip(
+                "+-~", post.changes, CHANGE_COLORS, strict=True
+            )
+            if count
+        ]
+    change_width = sum(fonts["title"].getlength(text) for text, _ in changes)
+    x = WIDTH * SCALE - 12 * SCALE - change_width
+    for text, color in changes:
+        x = fonts["title"].draw(image, (x, 8 * SCALE), text, color)
+    title_room = WIDTH * SCALE - left - 10 * SCALE - change_width - 8 * SCALE
+    fonts["title"].draw(
+        image,
+        (left, 8 * SCALE),
+        fit(post.repository.replace("/", " / "), fonts["title"], title_room),
+        "#a7a9b5",
+    )
+
+    x, y = left, 36 * SCALE
+    sub = fonts["subtitle"]
+    if post.language:
+        dot = 7 * SCALE
+        cy = y + sub.size // 2 + 2 * SCALE
+        draw.ellipse(
+            (x, cy - dot, x + 2 * dot, cy + dot),
+            fill=LANGUAGE_COLORS.get(post.language, MUTED),
+        )
+        x = sub.draw(image, (x + 2 * dot + 6 * SCALE, y), post.language, MUTED)
+    icon_size = 16 * SCALE
+    for name, value in post.repo_stats:
+        x += 14 * SCALE
+        if x + icon_size + sub.getlength(value) > WIDTH * SCALE - 10 * SCALE:
+            break
+        draw_icon(image, name, MUTED, (round(x), y + 4 * SCALE), icon_size)
+        x = sub.draw(image, (x + icon_size + 5 * SCALE, y), value, MUTED)
+
+    y = top
+    bottom = height - FOOTER * SCALE
+    for row, line_height in zip(rows, line_heights, strict=True):
+        if y + line_height > bottom:
+            break
+        draw_row(image, (left, y), row)
+        y += line_height
+    if sum(line_heights) > bottom - top:
+        fade = 36 * SCALE
+        gradient = Image.linear_gradient("L").resize((WIDTH * SCALE, fade))
+        black = Image.new("RGB", (WIDTH * SCALE, fade), "#000000")
+        image.paste(black, (0, bottom - fade), gradient)
+        draw.rectangle((0, bottom, WIDTH * SCALE, height), fill="#000000")
+
+    footer_x = left
+    avatar_size = 24 * SCALE
+    avatar_y = height - 38 * SCALE
     if avatar:
         try:
             with Image.open(io.BytesIO(avatar)) as original:
                 if original.width * original.height <= 4_000_000:
-                    thumb = ImageOps.fit(original.convert("RGBA"), (38, 38))
-                    mask = Image.new("L", (152, 152))
-                    ImageDraw.Draw(mask).ellipse((0, 0, 151, 151), fill=255)
-                    mask = mask.resize((38, 38), Image.Resampling.LANCZOS)
+                    thumb = ImageOps.fit(original.convert("RGBA"), (avatar_size,) * 2)
+                    mask = Image.new("L", (avatar_size * 4,) * 2)
+                    ImageDraw.Draw(mask).ellipse(
+                        (0, 0, avatar_size * 4 - 1, avatar_size * 4 - 1), fill=255
+                    )
+                    mask = mask.resize((avatar_size,) * 2, Image.Resampling.LANCZOS)
                     mask = ImageChops.multiply(mask, thumb.getchannel("A"))
-                    image.paste(thumb, (54, height - 61), mask)
-                    avatar_drawn = True
+                    image.paste(thumb, (footer_x, avatar_y), mask)
+                    footer_x += avatar_size + 8 * SCALE
         except (OSError, ValueError, Image.DecompressionBombError):
             pass
-    if not avatar_drawn:
-        draw.ellipse((54, height - 61, 91, height - 24), fill="#30363d")
-    fonts[22].draw(image, (110, height - 60), layout["footer"], "#8b949e")
+    fonts["footer"].draw(
+        image,
+        (footer_x, height - 37 * SCALE),
+        fit(post.footer, fonts["footer"], WIDTH * SCALE - footer_x - 10 * SCALE),
+        "#a7a9b5",
+    )
+
+    image = round_corners(image, 15 * SCALE)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp")
-    image.save(temporary, format="PNG")
+    image.save(temporary, format="PNG", optimize=True)
     temporary.replace(path)
+
+
+def round_corners(image, radius):
+    mask = Image.new("L", (image.width * 4, image.height * 4), 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        (0, 0, mask.width - 1, mask.height - 1), radius=radius * 4, fill=255
+    )
+    result = image.convert("RGBA")
+    result.putalpha(mask.resize(image.size, Image.Resampling.LANCZOS))
+    return result

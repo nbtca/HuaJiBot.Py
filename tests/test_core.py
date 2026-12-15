@@ -2,11 +2,10 @@ import re
 from datetime import datetime
 
 import pytest
+from huaji_port.huaji.routing import PATTERN, Gate, parse_command
+from huaji_port.huaji.services import TZ, calendar_text
+from huaji_port.huaji.state import State
 from icalendar import Calendar
-
-from routing import PATTERN, Gate, parse_command
-from services import TZ, calendar_text
-from state import State
 
 
 @pytest.mark.parametrize(
@@ -141,7 +140,7 @@ def test_notification_persistence_and_idempotency(tmp_path):
 
 @pytest.mark.asyncio
 async def test_calendar_parses_once_and_serves_cached_until_stale(monkeypatch):
-    import services
+    from huaji_port.huaji import services
 
     svc = services.Services({"calendar_enabled": True, "calendar_url": "https://x"})
     downloads = []
@@ -163,7 +162,7 @@ async def test_calendar_parses_once_and_serves_cached_until_stale(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_calendar_failed_refresh_keeps_previous(monkeypatch):
-    import services
+    from huaji_port.huaji import services
 
     svc = services.Services({"calendar_enabled": True, "calendar_url": "https://x"})
     clock = [1000.0]

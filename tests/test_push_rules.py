@@ -4,14 +4,14 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from huaji_port.configuration import normalize
-from huaji_port.push_rules import (
+from huaji_port.huaji.configuration import normalize
+from huaji_port.huaji.push_rules import (
     PushRulesPanel,
     RulesConflict,
     build_candidate,
     read_rules,
 )
-from huaji_port.runtime import Runtime
+from huaji_port.huaji.runtime import Runtime
 
 ORIGIN = "bot:GroupMessage:allowed"
 

@@ -8,17 +8,17 @@ from unittest.mock import AsyncMock
 import aiohttp
 import pytest
 from aiohttp import web
-from huaji_port.configuration import normalize
-from huaji_port.github_bridge import (
+from huaji_port.huaji.configuration import normalize
+from huaji_port.huaji.github_bridge import (
     GitHubPresentation,
     build_post,
     push_summary,
     render_card,
     should_broadcast,
 )
-from huaji_port.runtime import Runtime
-from huaji_port.services import Services
-from huaji_port.state import State
+from huaji_port.huaji.runtime import Runtime
+from huaji_port.huaji.services import Services
+from huaji_port.huaji.state import State
 from PIL import Image
 
 ORIGIN = "bot:GroupMessage:test"
@@ -174,7 +174,7 @@ def test_card_renders_offline_with_chinese(tmp_path, kind):
     path = tmp_path / (kind + ".png")
     render_card(build_post(kind, event(kind)), path)
     with Image.open(path) as image:
-        assert image.width == 1080 and 300 <= image.height <= 1300
+        assert image.width == 1000 and 400 <= image.height <= 1200
         assert len(image.getcolors(maxcolors=1000000)) > 10
 
 

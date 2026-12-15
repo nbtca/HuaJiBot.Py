@@ -1,0 +1,60 @@
+# 配置参考
+
+## 运行日志
+
+插件通过 AstrBot 写入运行日志。当前部署在 AstrBot 的 `data/cmd_config.json` 中启用了 `log_file_enable`，日志级别 `log_level` 为 `INFO`，文件路径 `log_file_path` 为 `logs/astrbot.log`。`log_file_max_mb` 设为 `20`，单文件达到 20 MB 时轮转，AstrBot 保留最近 3 个历史文件。
+
+Docker Compose 通过 `./data:/AstrBot/data` 挂载数据目录。可在宿主机的 Compose 项目目录运行 `tail -f ./data/logs/astrbot.log` 查看实时日志。重启容器或使用同一宿主机数据目录重建容器后，已有日志仍可读取。
+
+## 后台配置示例
+
+以下片段填入 `extensions_json`；替换 UMO、地址与密钥。其余字段使用默认值。
+
+```json
+{
+  "calendar_reminders": [
+    {"session":"BOT:GroupMessage:OPENID","mode":"whitelist","keywords":["社团","维修"]}
+  ],
+  "club":{"daily":true,"weekly":true},
+  "repair":{
+    "since":"2026-01-01T00:00:00+08:00",
+    "reminder_enabled":true,
+    "reminder_sessions":["BOT:GroupMessage:OPENID"],
+    "event_sessions":["BOT:GroupMessage:OPENID"],
+    "nsq":{"enabled":false,"address":"nsqd.example:4150","topic":"repair","channel":"huaji-py","secret":"","tls":false}
+  },
+  "github":{
+    "enabled":true,"address":"wss://mq.example","token":"REPLACE",
+    "groups":{"club":["BOT:GroupMessage:OPENID"]},
+    "routes":{"nbtca/example":"club"}
+  },
+  "minecraft_clients":[{
+    "enabled":true,"address":"wss://game-mq.example","token":"REPLACE",
+    "groups":[{"session":"BOT:GroupMessage:OPENID","legacy_group_id":"OLD_GROUP_ID","to_client":true,"from_client":true,"disabled_events":[]}]
+  }],
+  "summary":{"enabled":true,"scheduled":true,"sessions":["BOT:GroupMessage:OPENID"]}
+}
+```
+
+`calendar_reminders.mode` 为 `all` / `whitelist` / `blacklist`，匹配标题、说明、地点。`[skip notification]` 不触发提醒；全天事件不发送分钟级提醒，但仍可进入周报／次日提醒。`club.weekly_day` 与 .NET 一致：周日 0、周一 1。
+
+`summary.enabled` 才记录群消息，仅记录列出的会话；默认保留 7 天。`summary.scheduled` 控制定时发送，默认北京时间 00:00 总结昨天；一小时内最多重试 3 次，失败次数跨重启保留。群历史无法从 QQ 补取，开启之前的消息不在总结范围内。
+
+## 推送规则面板
+
+在 AstrBot 左侧插件分组或插件详情页打开“推送规则”。页面沿用 Dashboard 登录鉴权，提供 GitHub 分组与仓库路由、日程关键词过滤和提醒时刻、维修事件及超期提醒、Minecraft 群转发及事件开关、群聊记录与日报时间的可视化编辑。
+
+页面显示 GitHub 连接状态和通知队列数量，目标会话从插件的 `allowed_sessions` 中选择。新增授权目标在插件设置中维护。服务器地址、鉴权令牌、模型参数继续由插件设置管理。
+
+保存会先校验整份规则并持久化，再更新运行中的配置引用，后续新通知立即使用新规则。已入队的通知保留生成时的目标和内容。游戏桥连接与事件回调继续使用更新后的目标配置，面板会同步显示群内 `事件` 命令的开关状态。
+
+页面包含配置版本校验，其他页面或群内命令修改规则后，旧页面保存会收到冲突提示。重新读取后可继续编辑。输入校验和持久化失败会保留原配置。
+
+## HTTP 推送
+
+在高级配置中开启 `push_api` 并设置至少 24 字符的 token，默认只监听本机端口 6186。
+
+- `POST /push`：`Authorization: Bearer <token>`；JSON 为 `{"id":"stable-event-id","session":"完整UMO","text":"通知内容"}`。相同 ID／会话重复提交不会重复入队，第一次内容冻结。
+- `POST /github`：配置 `github_secret`（至少 24 字符），验证 GitHub 的 `X-Hub-Signature-256`，使用 delivery ID 去重。必须同时启用 `github.enabled` 并配置路由。
+
+返回 202 代表接受入队，不代表已送达 QQ。远程使用须由已有 HTTPS 反向代理转发到本机接口。

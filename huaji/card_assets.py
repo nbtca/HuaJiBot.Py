@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import io
 import time
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -145,18 +146,53 @@ class CardAssets:
             await asyncio.gather(*tasks.values(), return_exceptions=True)
 
 
+FONT_DIRECTORY = Path(__file__).resolve().parents[1] / "assets/fonts"
+LATIN = ("ComicNeue-Regular.woff2", "ComicNeue-Bold.woff2")
+CJK = ("MaoKenTangYuan-Regular.woff2", "MaoKenTangYuan-Bold.woff2")
+
+
+@lru_cache(maxsize=64)
+def _face(path, size):
+    return ImageFont.truetype(str(path), size)
+
+
+@lru_cache(maxsize=4096)
+def _covers(path, character):
+    face = _face(path, 20)
+    mask, missing = face.getmask(character), face.getmask("\U0010ffff")
+    return mask.size != missing.size or bytes(mask) != bytes(missing)
+
+
 class CardFont:
-    def __init__(self, path, size, assets=None):
-        self.base = ImageFont.truetype(path, size)
+    """Draw text with MaoKen TangYuan, Comic Neue, and emoji images.
+
+    `comic` puts Comic Neue first for Latin text. `extra` is an optional
+    user font tried after the packaged ones.
+    """
+
+    def __init__(self, size, bold=False, assets=None, extra="", comic=False):
         self.size = size
         self.assets = assets or {}
-        self.native_emoji = None
+        index = 1 if bold else 0
+        self.paths = [FONT_DIRECTORY / CJK[index], FONT_DIRECTORY / LATIN[index]]
+        if comic:
+            self.paths.reverse()
+        if extra and Path(extra).is_file():
+            self.paths.append(Path(extra))
         self.widths = {}
+
+    def face(self, character):
+        for path in self.paths[:-1]:
+            if _covers(path, character[0]):
+                return _face(path, self.size)
+        return _face(self.paths[-1], self.size)
 
     def width(self, value):
         if value not in self.widths:
             self.widths[value] = (
-                self.size + 2 if emoji.is_emoji(value) else self.base.getlength(value)
+                self.size * 1.1
+                if emoji.is_emoji(value)
+                else self.face(value).getlength(value)
             )
         return self.widths[value]
 
@@ -166,37 +202,33 @@ class CardFont:
     def draw(self, image, position, text, fill):
         draw = ImageDraw.Draw(image)
         x, y = position
+        ascent = _face(self.paths[0], self.size).getmetrics()[0]
         for value in units(text):
             if not emoji.is_emoji(value):
-                draw.text((x, y), value, font=self.base, fill=fill)
-                x += self.width(value)
-                continue
-            raw = self.assets.get(value)
-            offset = max(0, self.base.getmetrics()[0] - self.size)
-            if raw:
+                face = self.face(value)
+                # Align baselines across faces with different ascents.
+                draw.text(
+                    (x, y + ascent - face.getmetrics()[0]), value, font=face, fill=fill
+                )
+            elif raw := self.assets.get(value):
                 with Image.open(io.BytesIO(raw)) as asset:
                     rendered = asset.convert("RGBA").resize(
                         (self.size, self.size), Image.Resampling.LANCZOS
                     )
-                    image.paste(rendered, (round(x), round(y + offset)), rendered)
+                    image.paste(
+                        rendered,
+                        (round(x), round(y + ascent - self.size * 0.9)),
+                        rendered,
+                    )
             else:
-                native = Path("C:/Windows/Fonts/seguiemj.ttf")
-                if self.native_emoji is None and native.is_file():
-                    self.native_emoji = ImageFont.truetype(str(native), self.size)
-                supported = False
-                if self.native_emoji and len(value.replace("\ufe0f", "")) == 1:
-                    mask = self.native_emoji.getmask(value)
-                    missing = self.native_emoji.getmask("\U0010ffff")
-                    supported = mask.size != missing.size or bytes(mask) != bytes(
-                        missing
-                    )
-                if supported:
-                    draw.text(
-                        (x, y), value, font=self.native_emoji, embedded_color=True
-                    )
-                else:
-                    # Preserve meaning without drawing a missing-glyph box offline.
-                    name = emoji.demojize(value, language="alias").strip(":")
-                    small = ImageFont.truetype(self.base.path, max(8, self.size // 3))
-                    draw.text((x, y + offset), name[:4], font=small, fill=fill)
-            x += self.size + 2
+                # Preserve meaning without drawing a missing-glyph box offline.
+                name = emoji.demojize(value, language="alias").strip(":")
+                small = _face(self.paths[0], max(8, self.size // 3))
+                draw.text(
+                    (x, y + ascent - small.getmetrics()[0]),
+                    name[:4],
+                    font=small,
+                    fill=fill,
+                )
+            x += self.width(value)
+        return x

@@ -17,8 +17,11 @@ ICONS = {
     "issue-reopened",
     "skip",
     "comment",
+    "star",
+    "repo-forked",
+    "law",
 }
-DIRECTORY = Path(__file__).resolve().parent / "assets/octicons"
+DIRECTORY = Path(__file__).resolve().parents[1] / "assets/octicons"
 
 
 @lru_cache(maxsize=64)

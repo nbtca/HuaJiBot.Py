@@ -162,7 +162,7 @@ async def check():
         request.body.return_value = b"x" * (256 * 1024 + 1)
         with patch.object(web, "request", request):
             assert (await plugin.panel_save()).status_code == 413
-        from huaji_port.qq_delivery import QQGroupDelivery
+        from huaji_port.huaji.qq_delivery import QQGroupDelivery
 
         api = SimpleNamespace(
             post_group_message=AsyncMock(return_value={"id": "join/test"}),
