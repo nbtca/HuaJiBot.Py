@@ -25,6 +25,7 @@ from .routing import parse_command
 from .services import CALENDAR_REFRESH, TZ, expand_calendar, player_list
 from .state import State
 from .summaries import Summaries
+from .ticket_card import render_tickets
 from .transports import EVENT_TYPES, MQClient, NSQConsumer, minecraft_message, packet
 
 
@@ -472,8 +473,12 @@ class Runtime:
             self.config.get("repair", {}).get("max_pages", 200),
         )
 
-    async def ticket_reply(self, origin):
-        """Reply text for the 工单 command; empty outside repair.reminder_sessions."""
+    async def ticket_reply(self, origin, reply_card=None):
+        """Reply text for the 工单 command, or None after reply_card sent a card.
+
+        reply_card(path) sends the rendered card as a reply. Returns "" outside
+        repair.reminder_sessions.
+        """
         if not self.config.get("tickets_enabled"):
             return "工单查询未启用。"
         if origin not in self.config.get("repair", {}).get("reminder_sessions", []):
@@ -487,9 +492,40 @@ class Runtime:
             return "维修系统暂时无法访问"
         if not tickets:
             return "没有进行中的工单"
-        return ticket_digest(
-            f"【维修工单】进行中 {len(tickets)} 张", tickets, datetime.now(TZ)
+        now = datetime.now(TZ)
+        text = ticket_digest(f"【维修工单】进行中 {len(tickets)} 张", tickets, now)
+        image = reply_card and await self.ticket_card(
+            f"{len(tickets)} 张进行中", tickets, now
         )
+        if image:
+            try:
+                await reply_card(image)
+                return None
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self.log(f"Ticket card delivery fallback: {type(exc).__name__}")
+        return text
+
+    async def ticket_card(self, title, tickets, now):
+        """Return the path of a rendered ticket card, or None when rendering fails."""
+        path = self.card_directory / f"tickets-{now:%Y%m%d%H%M%S}-{len(tickets)}.png"
+        try:
+            await asyncio.to_thread(
+                render_tickets,
+                path,
+                title,
+                tickets,
+                now,
+                self.config.get("repair", {}).get("threshold_days", {}),
+                self.config.get("github", {}).get("font_path", ""),
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            self.log(f"Ticket card fallback: {type(exc).__name__}")
+            return None
+        return str(path)
 
     async def scheduler_loop(self):
         while True:
@@ -559,14 +595,19 @@ class Runtime:
             now,
             cfg.get("threshold_days", {}),
         )
+        title = f"{len(tickets)} 张工单卡住了"
+        image = (
+            await self.ticket_card(title, tickets, now)
+            if tickets and self.send_media
+            else None
+        )
         for origin in targets:
             if tickets:
                 self.enqueue(
                     f"repair-day:{now.date()}:{origin}",
                     origin,
-                    ticket_digest(
-                        f"【维修工单提醒】{len(tickets)} 张工单卡住了", tickets, now
-                    ),
+                    ticket_digest(f"【维修工单提醒】{title}", tickets, now),
+                    payload={"image": image} if image else None,
                 )
             self.store.set(f"repair-day:{now.date()}:{origin}", True)
 

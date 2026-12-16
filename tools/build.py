@@ -17,6 +17,7 @@ FILES = [
     "huaji/github_bridge.py",
     "huaji/octicons.py",
     "huaji/card_assets.py",
+    "huaji/ticket_card.py",
     "huaji/push_rules.py",
     "huaji/qq_delivery.py",
     "views/push-rules/index.html",

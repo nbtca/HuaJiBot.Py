@@ -4,6 +4,7 @@ import hmac
 import json
 import struct
 from datetime import datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -33,6 +34,7 @@ from huaji_port.huaji.summaries import (
 )
 from huaji_port.huaji.transports import MQClient, NSQConsumer, read_nsq_frame
 from icalendar import Calendar
+from PIL import Image
 
 ORIGIN = "test:GroupMessage:group"
 NOW = datetime(2026, 11, 5, 12, tzinfo=TZ)
@@ -809,8 +811,8 @@ async def test_reminder_keeps_since_filter_and_dotnet_title(tmp_path):
     )
     runtime.enqueue = Mock()
     await runtime.repair_tick(NOW)
-    (_, origin, text), _ = runtime.enqueue.call_args
-    assert origin == ORIGIN
+    (_, origin, text), kwargs = runtime.enqueue.call_args
+    assert origin == ORIGIN and kwargs["payload"] is None
     assert text.startswith("【维修工单提醒】1 张工单卡住了\n待接单：\n  #3 ")
     runtime.services.fetch.reset_mock()
     runtime.config["repair"]["since"] = "2021-01-01T00:00:00+08:00"
@@ -828,3 +830,65 @@ async def test_ticket_query_needs_no_since_and_reminder_skips_without_it(tmp_pat
     await runtime.repair_tick(NOW)
     runtime.services.fetch.assert_not_awaited()
     runtime.store.close()
+
+
+@pytest.mark.asyncio
+async def test_ticket_command_sends_card_and_falls_back_to_text(tmp_path):
+    runtime = ticket_runtime(tmp_path, saturday)
+    reply_card = AsyncMock()
+    assert await runtime.ticket_reply(ORIGIN, reply_card) is None
+    (image,) = reply_card.await_args.args
+    assert Path(image).parent == runtime.card_directory and Path(image).is_file()
+    reply_card.side_effect = ConnectionError()
+    assert (await runtime.ticket_reply(ORIGIN, reply_card)).startswith(
+        "【维修工单】进行中 1 张"
+    )
+    assert (await runtime.ticket_reply(ORIGIN)).startswith("【维修工单】")
+    assert reply_card.await_count == 2
+    runtime.store.close()
+
+
+@pytest.mark.asyncio
+async def test_reminder_queues_ticket_card_with_text_fallback(tmp_path):
+    runtime = ticket_runtime(
+        tmp_path, saturday, reminder_enabled=True, since="2019-01-01T00:00:00+08:00"
+    )
+    runtime.send_media = AsyncMock(return_value=True)
+    runtime.enqueue = Mock()
+    await runtime.repair_tick(NOW)
+    (_, _, text), kwargs = runtime.enqueue.call_args
+    assert text.startswith("【维修工单提醒】1 张工单卡住了")
+    assert Path(kwargs["payload"]["image"]).parent == runtime.card_directory
+    runtime.store.close()
+
+
+def test_ticket_card_groups_stages_and_marks_stalled_ages_red(tmp_path):
+    from huaji_port.huaji.ticket_card import LATE, STAGE_COLORS, render_tickets
+
+    def ticket(event_id, status, days):
+        return {
+            "eventId": event_id,
+            "status": status,
+            "model": "acer",
+            "problem": "清灰",
+            "last_activity": NOW - timedelta(days=days, hours=1),
+        }
+
+    tickets = [ticket(1, "open", 0), ticket(2, "accepted", 5)]
+    path = tmp_path / "tickets.png"
+    render_tickets(path, "2 张进行中", tickets, NOW)
+    with Image.open(path) as image:
+        colors = {c for _, c in image.convert("RGB").getcolors(1_000_000)}
+        assert image.width == 1000
+    rgb = lambda value: tuple(int(value[i : i + 2], 16) for i in (1, 3, 5))  # noqa: E731
+    assert rgb(STAGE_COLORS["open"]) in colors
+    assert rgb(STAGE_COLORS["accepted"]) in colors
+    assert rgb(STAGE_COLORS["committed"]) not in colors
+    assert rgb(LATE) in colors
+
+    tickets = [ticket(i, "open", 0) for i in range(30)] + [ticket(99, "committed", 0)]
+    render_tickets(path, "31 张进行中", tickets, NOW)
+    with Image.open(path) as image:
+        colors = {c for _, c in image.convert("RGB").getcolors(1_000_000)}
+        assert image.height < 1300
+    assert rgb(STAGE_COLORS["committed"]) in colors

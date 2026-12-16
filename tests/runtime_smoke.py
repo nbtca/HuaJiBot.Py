@@ -74,6 +74,7 @@ async def check():
             should_call_llm=lambda value: None,
             stop_event=lambda: None,
             plain_result=lambda text: MessageEventResult().message(text),
+            make_result=MessageEventResult,
             send=AsyncMock(),
         )
 
@@ -178,17 +179,26 @@ async def check():
 
         plugin.config["tickets_enabled"] = True
         plugin.config["repair"]["reminder_sessions"] = ["bot:GroupMessage:test"]
-        tickets = [
-            {
-                "eventId": 629,
-                "status": "open",
-                "model": "acer",
-                "problem": "清灰",
-                "last_activity": datetime.now(TZ),
-            }
-        ]
-        with patch.object(plugin.runtime, "tickets", AsyncMock(return_value=tickets)):
-            assert "\n  #629 acer · 清灰" in await reply("工单", "tk1")
+        ticket = {
+            "eventId": 629,
+            "status": "open",
+            "model": "acer",
+            "problem": "清灰",
+            "last_activity": datetime.now(TZ),
+        }
+        e = event("工单", "tk-card")
+        with patch.object(plugin.runtime, "tickets", AsyncMock(return_value=[ticket])):
+            await plugin.on_command(e)
+        card = e.send.await_args.args[0]
+        assert card.use_markdown_ is False
+        assert card.get_plain_text() == "去处理：https://nbtca.space/repair/admin"
+        (image,) = [c for c in card.chain if type(c).__name__ == "Image"]
+        assert Path(image.path).parent == plugin.runtime.card_directory
+        e = event("工单", "tk-text")
+        e.send.side_effect = [ConnectionError(), None]
+        with patch.object(plugin.runtime, "tickets", AsyncMock(return_value=[ticket])):
+            await plugin.on_command(e)
+        assert "\n  #629 acer · 清灰" in text_of(e)
         plugin.config["tickets_enabled"] = False
 
         assert await reply("事件", "ev0") == "未找到群 test 的配置"
