@@ -878,8 +878,8 @@ def test_ticket_card_groups_stages_and_marks_stalled_ages_red(tmp_path):
     path = tmp_path / "tickets.png"
     render_tickets(path, "2 张进行中", tickets, NOW)
     with Image.open(path) as image:
-        colors = {c for _, c in image.convert("RGB").getcolors(1_000_000)}
-        assert image.width == 1000
+        colors = {c for _, c in image.getcolors(1_000_000)}
+        assert image.width == 1000 and image.mode == "RGB"
     rgb = lambda value: tuple(int(value[i : i + 2], 16) for i in (1, 3, 5))  # noqa: E731
     assert rgb(STAGE_COLORS["open"]) in colors
     assert rgb(STAGE_COLORS["accepted"]) in colors

@@ -11,7 +11,6 @@ from .github_bridge import (
     WIDTH,
     card_fonts,
     fit,
-    round_corners,
 )
 from .octicons import draw_icon
 
@@ -115,7 +114,6 @@ def render_tickets(path, title, tickets, now, thresholds=None, configured_font="
         image, (left, height - 37 * SCALE), f"更新于 {now:%m-%d %H:%M}", "#a7a9b5"
     )
 
-    image = round_corners(image, 15 * SCALE)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp")
     image.save(temporary, format="PNG", optimize=True)

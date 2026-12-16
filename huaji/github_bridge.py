@@ -305,7 +305,7 @@ class GitHubPresentation:
                 self.assets.avatar(post.avatar_url), self.assets.emojis(visible)
             )
             digest = hashlib.sha256(
-                b"card-assets-v5" + repr(post).encode() + (avatar or b"")
+                b"card-assets-v6" + repr(post).encode() + (avatar or b"")
             )
             for value, data in sorted(emoji_images.items()):
                 digest.update(value.encode() + data)
@@ -561,18 +561,7 @@ def render_card(post, path, configured_font="", avatar=None, emoji_images=None):
         "#a7a9b5",
     )
 
-    image = round_corners(image, 15 * SCALE)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp")
     image.save(temporary, format="PNG", optimize=True)
     temporary.replace(path)
-
-
-def round_corners(image, radius):
-    mask = Image.new("L", (image.width * 4, image.height * 4), 0)
-    ImageDraw.Draw(mask).rounded_rectangle(
-        (0, 0, mask.width - 1, mask.height - 1), radius=radius * 4, fill=255
-    )
-    result = image.convert("RGBA")
-    result.putalpha(mask.resize(image.size, Image.Resampling.LANCZOS))
-    return result
