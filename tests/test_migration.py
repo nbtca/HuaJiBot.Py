@@ -849,6 +849,21 @@ async def test_ticket_command_sends_card_and_falls_back_to_text(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_ticket_card_fetches_each_member_avatar_once(tmp_path):
+    runtime = ticket_runtime(tmp_path, saturday)
+    url = "https://avatars.githubusercontent.com/u/1?v=4"
+    runtime.github_presentation.assets.avatar = AsyncMock(return_value=None)
+    member = {"alias": "李", "avatar": url}
+    tickets = [
+        {"eventId": i, "status": "open", "member": member, "last_activity": NOW}
+        for i in (1, 2)
+    ]
+    assert await runtime.ticket_card("2 张进行中", tickets, NOW)
+    runtime.github_presentation.assets.avatar.assert_awaited_once_with(url)
+    runtime.store.close()
+
+
+@pytest.mark.asyncio
 async def test_reminder_queues_ticket_card_with_text_fallback(tmp_path):
     runtime = ticket_runtime(
         tmp_path, saturday, reminder_enabled=True, since="2019-01-01T00:00:00+08:00"
@@ -860,6 +875,46 @@ async def test_reminder_queues_ticket_card_with_text_fallback(tmp_path):
     assert text.startswith("【维修工单提醒】1 张工单卡住了")
     assert Path(kwargs["payload"]["image"]).parent == runtime.card_directory
     runtime.store.close()
+
+
+def test_ticket_card_shows_member_avatar_or_initial(tmp_path):
+    from io import BytesIO
+
+    from huaji_port.huaji.business import member_name
+    from huaji_port.huaji.ticket_card import render_tickets
+
+    assert member_name({"member": {"alias": " 李 ", "memberId": "1"}}) == "李"
+    assert member_name({"member": {"alias": "", "memberId": "3230515066"}}) == (
+        "3230515066"
+    )
+    assert member_name({"member": None}) == ""
+    raw = BytesIO()
+    Image.new("RGB", (96, 96), "#0000ff").save(raw, format="PNG")
+    url = "https://avatars.githubusercontent.com/u/1?v=4"
+
+    def ticket(event_id, member):
+        return {
+            "eventId": event_id,
+            "status": "accepted",
+            "model": "acer",
+            "problem": "清灰",
+            "member": member,
+            "last_activity": NOW,
+        }
+
+    path = tmp_path / "tickets.png"
+    render_tickets(
+        path,
+        "2 张进行中",
+        [ticket(1, {"alias": "李", "avatar": url}), ticket(2, None)],
+        NOW,
+        avatars={url: raw.getvalue()},
+    )
+    with Image.open(path) as image:
+        assert (0, 0, 255) in {c for _, c in image.getcolors(1_000_000)}
+    render_tickets(path, "1 张进行中", [ticket(1, {"memberId": "42"})], NOW)
+    with Image.open(path) as image:
+        assert (0x30, 0x36, 0x3D) in {c for _, c in image.getcolors(1_000_000)}
 
 
 def test_ticket_card_groups_stages_and_marks_stalled_ages_red(tmp_path):

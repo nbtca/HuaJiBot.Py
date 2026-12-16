@@ -511,6 +511,15 @@ class Runtime:
         """Return the path of a rendered ticket card, or None when rendering fails."""
         path = self.card_directory / f"tickets-{now:%Y%m%d%H%M%S}-{len(tickets)}.png"
         try:
+            urls = list(
+                dict.fromkeys(
+                    url
+                    for t in tickets
+                    if (url := (t.get("member") or {}).get("avatar"))
+                )
+            )
+            assets = self.github_presentation.assets
+            images = await asyncio.gather(*(assets.avatar(url) for url in urls))
             await asyncio.to_thread(
                 render_tickets,
                 path,
@@ -519,6 +528,7 @@ class Runtime:
                 now,
                 self.config.get("repair", {}).get("threshold_days", {}),
                 self.config.get("github", {}).get("font_path", ""),
+                dict(zip(urls, images, strict=True)),
             )
         except asyncio.CancelledError:
             raise
