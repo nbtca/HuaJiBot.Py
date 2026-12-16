@@ -175,6 +175,7 @@ def test_card_renders_offline_with_chinese(tmp_path, kind):
     render_card(build_post(kind, event(kind)), path)
     with Image.open(path) as image:
         assert image.width == 1000 and 400 <= image.height <= 1200
+        assert image.mode == "RGB"
         assert len(image.getcolors(maxcolors=1000000)) > 10
 
 

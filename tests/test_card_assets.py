@@ -130,7 +130,7 @@ def test_card_draws_avatar_and_emoji_images(tmp_path):
     assets = {value: png("lime") for value in ["🎉", "👍🏽", "🇨🇳", "👨‍👩‍👧‍👦"]}
     render_card(post, path, avatar=png("blue"), emoji_images=assets)
     with Image.open(path) as image:
-        assert image.getpixel((144, image.height - 52)) == (0, 0, 255, 255)
+        assert image.getpixel((144, image.height - 52)) == (0, 0, 255)
         avatar_region = image.crop((120, image.height - 76, 168, image.height - 28))
         assert tuple(int(post.color[i : i + 2], 16) for i in (1, 3, 5)) not in {
             color for _, color in avatar_region.convert("RGB").getcolors(1000000)
@@ -153,7 +153,7 @@ async def test_avatar_change_invalidates_placeholder_card(tmp_path):
     after = await presentation.card(post)
     assert before and after and before != after
     with Image.open(after) as image:
-        assert image.getpixel((144, image.height - 52)) == (0, 0, 255, 255)
+        assert image.getpixel((144, image.height - 52)) == (0, 0, 255)
 
 
 @pytest.mark.asyncio
