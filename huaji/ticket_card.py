@@ -2,7 +2,8 @@
 
 from PIL import Image, ImageDraw
 
-from .business import STAGES, stalled
+from .business import STAGES, member_name, stalled
+from .card_assets import units
 from .github_bridge import (
     FAINT,
     GUTTER,
@@ -11,16 +12,25 @@ from .github_bridge import (
     WIDTH,
     card_fonts,
     fit,
+    paste_avatar,
 )
 from .octicons import draw_icon
 
 STAGE_COLORS = {"open": "#3fb950", "accepted": "#d29922", "committed": "#a371f7"}
 LATE = "#f85149"
 MAX_ROWS = 12
+AVATAR = 20 * SCALE
+NAME_WIDTH = 100 * SCALE
 
 
-def render_tickets(path, title, tickets, now, thresholds=None, configured_font=""):
-    """Draw tickets grouped by stage; ages past the stage threshold are red."""
+def render_tickets(
+    path, title, tickets, now, thresholds=None, configured_font="", avatars=None
+):
+    """Draw tickets grouped by stage; ages past the stage threshold are red.
+
+    avatars maps an avatar URL to image bytes; members without one get an initial.
+    """
+    avatars = avatars or {}
     late = {t["eventId"] for t in stalled(tickets, now, thresholds or {})}
     fonts = card_fonts(configured_font)
     header, sub, body, small = (
@@ -77,32 +87,53 @@ def render_tickets(path, title, tickets, now, thresholds=None, configured_font="
         x = sub.draw(image, (x + 20 * SCALE, 36 * SCALE), f"{label} {count}", MUTED)
         x += 16 * SCALE
 
+    def age_text(ticket):
+        age = max(0, (now - ticket["last_activity"]).days)
+        return f"{age} 天" if age else "不到 1 天"
+
+    shown_tickets = [t for _, _, items, _ in groups for t in items]
+    age_width = max(body.getlength(age_text(t)) for t in shown_tickets)
+    name_x = int(right - age_width) - 16 * SCALE - NAME_WIDTH
+    face_x = name_x - AVATAR - 6 * SCALE
+    has_member = any(member_name(t) for t in shown_tickets)
+    end_x = (face_x if has_member else int(right - age_width)) - 12 * SCALE
     y = top
     for status, label, items, hidden in groups:
         fonts["heading"].draw(image, (left, y), label, STAGE_COLORS[status])
         y += head
         for ticket in items:
-            age = max(0, (now - ticket["last_activity"]).days)
-            age_text = f"{age} 天" if age else "不到 1 天"
-            age_x = right - body.getlength(age_text)
+            age = age_text(ticket)
+            age_x = right - body.getlength(age)
             small.draw(image, (left, y + 3 * SCALE), f"#{ticket['eventId']}", FAINT)
-            member = (ticket.get("member") or {}).get("alias") or ""
-            text = " · ".join(
-                str(x)
-                for x in (ticket.get("model"), ticket.get("problem"), member)
-                if x
-            )
             text_x = left + 56 * SCALE
-            body.draw(
-                image,
-                (text_x, y),
-                fit(text, body, age_x - text_x - 12 * SCALE),
-                "#e6edf3",
+            if member := member_name(ticket):
+                name = fit(member, body, NAME_WIDTH)
+                face_y = y + (body.size - AVATAR) // 2 + 2 * SCALE
+                url = (ticket.get("member") or {}).get("avatar") or ""
+                if not paste_avatar(image, avatars.get(url), (face_x, face_y), AVATAR):
+                    draw.ellipse(
+                        (face_x, face_y, face_x + AVATAR, face_y + AVATAR),
+                        fill="#30363d",
+                    )
+                    initial = next(units(member))
+                    small.draw(
+                        image,
+                        (
+                            face_x + (AVATAR - small.getlength(initial)) // 2,
+                            face_y + (AVATAR - small.size) // 2 - SCALE,
+                        ),
+                        initial,
+                        "#e6edf3",
+                    )
+                body.draw(image, (name_x, y), name, MUTED)
+            text = " · ".join(
+                str(x) for x in (ticket.get("model"), ticket.get("problem")) if x
             )
+            body.draw(image, (text_x, y), fit(text, body, end_x - text_x), "#e6edf3")
             body.draw(
                 image,
                 (age_x, y),
-                age_text,
+                age,
                 LATE if ticket["eventId"] in late else MUTED,
             )
             y += row

@@ -404,6 +404,24 @@ def fit(text, font, width):
     return "".join(values).rstrip() + "…"
 
 
+def paste_avatar(image, raw, xy, size):
+    """Paste raw image bytes as a round avatar; return False if they are unusable."""
+    if not raw:
+        return False
+    try:
+        with Image.open(io.BytesIO(raw)) as original:
+            if original.width * original.height > 4_000_000:
+                return False
+            thumb = ImageOps.fit(original.convert("RGBA"), (size, size))
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return False
+    mask = Image.new("L", (size * 4,) * 2)
+    ImageDraw.Draw(mask).ellipse((0, 0, size * 4 - 1, size * 4 - 1), fill=255)
+    mask = mask.resize((size, size), Image.Resampling.LANCZOS)
+    image.paste(thumb, xy, ImageChops.multiply(mask, thumb.getchannel("A")))
+    return True
+
+
 # Layout follows HuaJiBot.NET's CardBuilder: 500 logical px wide, drawn at 2x.
 SCALE = 2
 WIDTH = 500
@@ -539,21 +557,8 @@ def render_card(post, path, configured_font="", avatar=None, emoji_images=None):
     footer_x = left
     avatar_size = 24 * SCALE
     avatar_y = height - 38 * SCALE
-    if avatar:
-        try:
-            with Image.open(io.BytesIO(avatar)) as original:
-                if original.width * original.height <= 4_000_000:
-                    thumb = ImageOps.fit(original.convert("RGBA"), (avatar_size,) * 2)
-                    mask = Image.new("L", (avatar_size * 4,) * 2)
-                    ImageDraw.Draw(mask).ellipse(
-                        (0, 0, avatar_size * 4 - 1, avatar_size * 4 - 1), fill=255
-                    )
-                    mask = mask.resize((avatar_size,) * 2, Image.Resampling.LANCZOS)
-                    mask = ImageChops.multiply(mask, thumb.getchannel("A"))
-                    image.paste(thumb, (footer_x, avatar_y), mask)
-                    footer_x += avatar_size + 8 * SCALE
-        except (OSError, ValueError, Image.DecompressionBombError):
-            pass
+    if paste_avatar(image, avatar, (footer_x, avatar_y), avatar_size):
+        footer_x += avatar_size + 8 * SCALE
     fonts["footer"].draw(
         image,
         (footer_x, height - 37 * SCALE),

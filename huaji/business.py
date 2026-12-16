@@ -31,6 +31,12 @@ def ticket_url(event_id):
     return f"{PORTAL_URL}?eventid={event_id}"
 
 
+def member_name(ticket):
+    """Return the assignee's alias, falling back to the member id, or ""."""
+    member = ticket.get("member") or {}
+    return str(member.get("alias") or member.get("memberId") or "").strip()
+
+
 async def active_tickets(fetch_json, base, since=None, max_pages=200, concurrency=8):
     """Read all active pages and detail records, keeping only tickets created at or
     after since when it is given; failures do not pretend completeness."""
@@ -110,7 +116,7 @@ def ticket_digest(title, tickets, now):
             continue
         lines.append(label + "：")
         for t in items:
-            member = (t.get("member") or {}).get("alias", "")
+            member = member_name(t)
             age = max(0, (now - t["last_activity"]).days)
             fields = [
                 t.get("model"),
