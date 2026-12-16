@@ -8,6 +8,7 @@ from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Context, Star, StarTools
 
 from .huaji import VERSION
+from .huaji.business import PORTAL_URL
 from .huaji.configuration import normalize
 from .huaji.push_rules import PushRulesPanel, RulesConflict
 from .huaji.qq_delivery import QQGroupDelivery
@@ -310,7 +311,16 @@ class HuajiPlugin(Star):
         if command == "tickets":
             if argument:
                 return "用法：工单"
-            return await self.runtime.ticket_reply(event.unified_msg_origin)
+
+            async def reply_card(path):
+                await event.send(
+                    event.make_result()
+                    .message(f"去处理：{PORTAL_URL}")
+                    .file_image(path)
+                    .use_markdown(False)
+                )
+
+            return await self.runtime.ticket_reply(event.unified_msg_origin, reply_card)
         if command == "mc":
             if argument:
                 return "用法：查询"

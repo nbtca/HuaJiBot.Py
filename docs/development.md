@@ -34,6 +34,7 @@ AstrBot 只从插件根目录加载 `main.py`、`metadata.yaml`、`_conf_schema.
 | `huaji/routing.py` | 命令词匹配与冷却 |
 | `huaji/services.py`、`huaji/business.py` | 日历、工单、Minecraft 查询和提醒逻辑 |
 | `huaji/github_bridge.py`、`huaji/card_assets.py`、`huaji/octicons.py` | GitHub 事件筛选、卡片绘制、头像和 emoji 资源 |
+| `huaji/ticket_card.py` | 维修工单卡片，沿用 GitHub 卡片的字体和版式 |
 | `huaji/transports.py`、`huaji/qq_delivery.py` | ServerlessMQ 和 NSQ 协议、QQ 发送回执与撤回 |
 | `huaji/push_rules.py`、`views/push-rules/` | 推送规则 API 与 Dashboard 内嵌页面 |
 | `huaji/summaries.py` | 群聊日报 |

@@ -20,6 +20,7 @@ ICONS = {
     "star",
     "repo-forked",
     "law",
+    "tools",
 }
 DIRECTORY = Path(__file__).resolve().parents[1] / "assets/octicons"
 
