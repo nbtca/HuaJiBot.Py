@@ -10,6 +10,8 @@ FILES = [
     "__init__.py",
     "huaji/__init__.py",
     "main.py",
+    "huaji/news.py",
+    "docs/news.md",
     "huaji/routing.py",
     "huaji/services.py",
     "huaji/state.py",

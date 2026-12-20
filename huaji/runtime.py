@@ -21,6 +21,7 @@ from .business import (
     timestamp,
 )
 from .github_bridge import GitHubPresentation, build_post, should_broadcast
+from .news import News
 from .routing import parse_command
 from .services import CALENDAR_REFRESH, TZ, expand_calendar, player_list
 from .state import State
@@ -45,6 +46,8 @@ class Runtime:
         self.config, self.services, self.send, self.log = config, services, send, log
         data_path.mkdir(parents=True, exist_ok=True)
         self.store = State(data_path / "huaji.db")
+        news = config.get("news", {})
+        self.news = News(self, news) if news.get("enabled", True) else None
         self.summary = Summaries(self.store, config.get("summary", {}), llm)
         self.tasks, self.bridges = [], []
         self.github_client = None
@@ -129,7 +132,10 @@ class Runtime:
         if item is None:
             return False
         key, origin, text, attempts = item
-        if not self.allowed(origin):
+        if not self.allowed(origin) or (
+            key.startswith("news:juya:")
+            and (not self.news or not self.news.receives(origin))
+        ):
             self.store.finish(key, "cancelled")
             return True
         try:
@@ -544,12 +550,15 @@ class Runtime:
 
     async def tick(self, now):
         async with self.scheduler_busy:
-            for job in (
+            jobs = [
                 self.calendar_refresh,
                 self.calendar_tick,
                 self.repair_tick,
                 self.summary_tick,
-            ):
+            ]
+            if self.news:
+                jobs.append(self.news.tick)
+            for job in jobs:
                 try:
                     await job(now)
                 except asyncio.CancelledError:

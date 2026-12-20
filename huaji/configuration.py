@@ -3,6 +3,7 @@ import math
 from urllib.parse import urlsplit
 
 DEFAULT_EXTENSIONS = {
+    "news": {"enabled": True, "sessions": []},
     "calendar_reminders": [],
     "club": {
         "daily": True,
@@ -93,6 +94,8 @@ def normalize(raw):
     extra = json.loads(raw.get("extensions_json", "{}") or "{}")
     if not isinstance(extra, dict):
         raise ValueError("extensions_json 必须是 JSON 对象")
+    if isinstance(extra.get("news"), dict):
+        extra["news"].pop("at", None)  # Legacy fixed broadcast time.
     result.update(merge(DEFAULT_EXTENSIONS, extra))
     sessions = result.get("allowed_sessions", [])
     if not isinstance(sessions, list) or any(

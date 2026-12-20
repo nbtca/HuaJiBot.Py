@@ -44,6 +44,7 @@ HELP = """【日常查询】
 • 工单 (tickets)：查看进行中的维修工单
 • 总结 [今天|昨天|前天] (summary)：生成群聊总结，默认昨天
 • 问 <问题> / ai <问题>：向 AI 提问
+• 早报：查看橘鸦 AI 早报
 
 【管理与其他】
 • 公告 <内容> (announce)：发布本群文本公告（仅管理员）
@@ -284,6 +285,11 @@ class HuajiPlugin(Star):
         return MINECRAFT_HELP if self.minecraft_rules(origin) else HELP
 
     async def dispatch(self, command, argument, event):
+        if command == "news":
+            news = getattr(self.runtime, "news", None)
+            if not news:
+                return "AI 资讯未启用"
+            return await news.command(argument)
         if command == "help":
             return self.help_text(event.unified_msg_origin)
         if command == "status":

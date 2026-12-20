@@ -45,6 +45,8 @@ HuaJiBot.Py 把 [HuaJiBot.NET](https://github.com/nbtca/HuaJiBot.NET) 的业务�
 
 通知先写入 SQLite 持久队列再发送，失败退避重试，重启后继续投递，细节见[可靠性与状态](docs/reliability.md)。插件还在 AstrBot 侧栏提供“推送规则”页面，可视化编辑各类推送的目标群和过滤规则。
 
+使用 `/早报` 查看橘鸦 Juya 最新一期，当日内容更新后自动播报至已配置群，每群每天一次。详见[橘鸦早报配置](docs/news.md)。
+
 ## 快速开始
 
 1. 部署 AstrBot 4.29.4 或兼容的 4.x 版本，用 `qq_official` 或 `qq_official_webhook` 适配器连接 QQ。

@@ -4,6 +4,8 @@ import re
 import time
 
 ALIASES = {
+    "早报": "news",
+    "资讯": "news",
     "事件": "events",
     "events": "events",
     "总结": "summary",
