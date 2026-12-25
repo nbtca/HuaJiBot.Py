@@ -184,15 +184,15 @@ class Runtime:
                     if path.parent == self.card_directory.resolve() and path.is_file():
                         try:
                             sent = (
-                                await self.send_media(origin, text, str(path))
+                                await self.send_media(
+                                    origin, payload.get("caption", text), str(path)
+                                )
                                 is not False
                             )
                         except asyncio.CancelledError:
                             raise
                         except Exception as exc:
-                            self.log(
-                                f"GitHub image delivery fallback: {type(exc).__name__}"
-                            )
+                            self.log(f"Image delivery fallback: {type(exc).__name__}")
                 if not sent and await self.send(origin, text) is False:
                     raise ConnectionError("No platform for session")
         except asyncio.CancelledError:

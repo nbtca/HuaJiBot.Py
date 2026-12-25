@@ -7,6 +7,7 @@ from datetime import date, datetime
 from html.parser import HTMLParser
 from xml.etree import ElementTree
 
+from .news_card import render_news
 from .news_selection import PROMPT, Story, candidates, quota, render, reorder
 from .services import TZ
 
@@ -99,6 +100,7 @@ class News:
         self.r = runtime
         self.store = runtime.store
         self.lock = asyncio.Lock()
+        self.card_lock = asyncio.Lock()
         sessions = cfg.get("sessions", [])
         if not isinstance(sessions, list) or not all(
             runtime.allowed(o) for o in sessions
@@ -208,6 +210,16 @@ class News:
             self.store.set(CACHE, state)
             return state.get("issues", {})
 
+    async def card(self, day, body):
+        try:
+            async with self.card_lock:
+                return await asyncio.to_thread(
+                    render_news, self.r.card_directory, day, body
+                )
+        except Exception as exc:
+            self.r.log(f"Juya card fallback: {type(exc).__name__}")
+            return None
+
     async def tick(self, now):
         day = str(now.astimezone(TZ).date())
         targets = []
@@ -216,10 +228,16 @@ class News:
             if self.receives(origin) and not self.store.get("accepted:" + key):
                 targets.append((origin, key))
         if targets and (body := (await self.refresh()).get(day)):
+            image = await self.card(day, body) if self.r.send_media else None
+            payload = (
+                {"image": image, "caption": f"https://daily.juya.uk/issues/{day}/"}
+                if image
+                else None
+            )
             for origin, key in targets:
-                self.r.enqueue(key, origin, body)
+                self.r.enqueue(key, origin, body, payload=payload)
 
-    async def command(self, arg):
+    async def command(self, arg, reply_card=None):
         if arg.strip() not in ("", "早报"):
             return "用法：/早报"
         issues = await self.refresh()
@@ -234,4 +252,15 @@ class News:
         )
         if latest != today:
             note += "暂未获取到今日版，以下为最近一期。\n"
+        if reply_card and (image := await self.card(latest, issues[latest])):
+            try:
+                if (
+                    await reply_card(
+                        image, note + f"https://daily.juya.uk/issues/{latest}/"
+                    )
+                    is not False
+                ):
+                    return None
+            except Exception as exc:
+                self.r.log(f"Juya image delivery fallback: {type(exc).__name__}")
         return note + issues[latest]

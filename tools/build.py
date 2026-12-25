@@ -11,6 +11,7 @@ FILES = [
     "huaji/__init__.py",
     "main.py",
     "huaji/news.py",
+    "huaji/news_card.py",
     "huaji/news_selection.py",
     "docs/news.md",
     "huaji/routing.py",

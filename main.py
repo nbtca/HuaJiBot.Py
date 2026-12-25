@@ -289,7 +289,16 @@ class HuajiPlugin(Star):
             news = getattr(self.runtime, "news", None)
             if not news:
                 return "AI 资讯未启用"
-            return await news.command(argument)
+
+            async def reply_news(path, caption):
+                return await event.send(
+                    event.make_result()
+                    .message(caption)
+                    .file_image(path)
+                    .use_markdown(False)
+                )
+
+            return await news.command(argument, reply_news)
         if command == "help":
             return self.help_text(event.unified_msg_origin)
         if command == "status":
