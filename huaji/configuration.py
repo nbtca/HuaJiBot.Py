@@ -3,7 +3,7 @@ import math
 from urllib.parse import urlsplit
 
 DEFAULT_EXTENSIONS = {
-    "news": {"enabled": True, "sessions": []},
+    "news": {"enabled": True, "sessions": [], "llm_rank": True},
     "calendar_reminders": [],
     "club": {
         "daily": True,

@@ -62,7 +62,9 @@ def expire(r):
 
 
 def test_feed():
-    issues = parse_feed(XML)
+    from huaji_port.huaji.news_selection import render
+
+    issues = {d: render(d, f, f[0]) for d, f in parse_feed(XML).items()}
     assert "【要闻】\n1. 模型更新\n" in issues[DAY]
     assert all(x not in issues[DAY] for x in ["截断", "重复", "↗", "#1"])
     assert "昨天" in issues["2026-12-19"]

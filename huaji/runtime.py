@@ -47,7 +47,7 @@ class Runtime:
         data_path.mkdir(parents=True, exist_ok=True)
         self.store = State(data_path / "huaji.db")
         news = config.get("news", {})
-        self.news = News(self, news) if news.get("enabled", True) else None
+        self.news = News(self, news, llm) if news.get("enabled", True) else None
         self.summary = Summaries(self.store, config.get("summary", {}), llm)
         self.tasks, self.bridges = [], []
         self.github_client = None
