@@ -3,6 +3,8 @@
 import sqlite3
 import time
 
+MARKER_RETENTION = 30 * 86400
+
 
 class State:
     def __init__(self, path):
@@ -63,12 +65,36 @@ class State:
         return rows
 
     def prune(self, cutoff):
+        now = time.time()
         with self.db:
             self.db.execute("DELETE FROM history WHERE timestamp<?", (cutoff,))
+            self._prune_queue(now)
+            # A Boolean marker has no timestamp. Start its grace period only
+            # after the last key:index part is gone, including on old databases.
             self.db.execute(
-                "DELETE FROM queue WHERE status IN ('sent','cancelled') AND created<?",
-                (time.time() - 7 * 86400,),
+                """UPDATE kv SET value=?
+                   WHERE key GLOB 'accepted:*' AND key NOT GLOB 'accepted:push:*'
+                     AND value='true' AND key || ':' NOT IN (
+                         SELECT 'accepted:' || rtrim(id, '0123456789') FROM queue
+                     )""",
+                (str(now),),
             )
+            self.db.execute(
+                """DELETE FROM kv
+                   WHERE (key GLOB 'accepted:*' AND value GLOB '[0-9]*'
+                          AND CAST(value AS REAL) < ?1)
+                      OR (key GLOB 'summary:????-??-??:*'
+                          AND substr(key, 9, 10) < date(?1, 'unixepoch', '+8 hours'))
+                      OR (key GLOB 'repair-day:????-??-??:*'
+                          AND substr(key, 12, 10) < date(?1, 'unixepoch', '+8 hours'))""",
+                (now - MARKER_RETENTION,),
+            )
+
+    def _prune_queue(self, now):
+        self.db.execute(
+            "DELETE FROM queue WHERE status IN ('sent','cancelled') AND created<?",
+            (now - 7 * 86400,),
+        )
 
     def counts(self):
         return dict(
@@ -151,10 +177,7 @@ class State:
             return row[2]
         now = time.time()
         with self.db:
-            self.db.execute(
-                "DELETE FROM queue WHERE status!='pending' AND created<?",
-                (now - 7 * 86400,),
-            )
+            self._prune_queue(now)
             if (
                 self.db.execute(
                     "SELECT count(*) FROM queue WHERE status='pending'"
