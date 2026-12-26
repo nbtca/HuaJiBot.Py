@@ -7,7 +7,7 @@ from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Context, Star, StarTools
 
-from .huaji import VERSION
+from .huaji import REVISION, VERSION
 from .huaji.business import PORTAL_URL
 from .huaji.configuration import normalize
 from .huaji.push_rules import PushRulesPanel, RulesConflict
@@ -157,7 +157,7 @@ class HuajiPlugin(Star):
             self.runtime = None
             await self.services.close()
             raise
-        logger.info("滑稽插件已启动：命令关键词匹配，不启用随机回复。")
+        logger.info("滑稽插件 v%s 已启动，构建 %s。", VERSION, REVISION)
 
     @filter.custom_filter(UnknownQQSlashCommand, priority=300)
     async def ignore_unknown_slash(self, event: AstrMessageEvent):
@@ -301,7 +301,7 @@ class HuajiPlugin(Star):
             return self.help_text(event.unified_msg_origin)
         if command == "status":
             return (
-                f"滑稽插件 v{VERSION}\n命令关键词触发；随机回复关闭\n通知队列："
+                f"滑稽插件 v{VERSION} · {REVISION[:10]}\n命令关键词触发；随机回复关闭\n通知队列："
                 + str(self.runtime.store.counts() if self.runtime else {})
             )
         if command == "schedule":

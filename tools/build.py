@@ -1,6 +1,7 @@
 """Build an installable plugin ZIP from an explicit allowlist (never package local config)."""
 
 import json
+import os
 import re
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -69,11 +70,21 @@ def build():
         (ROOT / "metadata.yaml").read_text(encoding="utf-8"),
         re.M,
     )[1]
+    revision = os.environ.get("GITHUB_SHA")
+    if revision and not re.fullmatch("[0-9a-f]{40}", revision):
+        raise ValueError("Expected a full commit SHA in GITHUB_SHA")
     target = ROOT / f"dist/astrbot_plugin_huaji-v{version}.zip"
     target.parent.mkdir(exist_ok=True)
     with ZipFile(target, "w", ZIP_DEFLATED) as archive:
         for name in FILES:
-            archive.write(ROOT / name, name)
+            if revision and name == "huaji/__init__.py":
+                source = (ROOT / name).read_text(encoding="utf-8")
+                archive.writestr(
+                    name,
+                    source.replace('REVISION = "local"', f'REVISION = "{revision}"'),
+                )
+            else:
+                archive.write(ROOT / name, name)
     print(target)
     return target
 

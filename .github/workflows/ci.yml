@@ -40,6 +40,7 @@ jobs:
   deploy:
     name: Deploy to macmini
     needs: test
+    concurrency: huaji-production
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
@@ -61,19 +62,21 @@ jobs:
           printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
           PROXY_CMD="ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 ${JUMP_USER}@${JUMP_HOST}"
-          ZIP_FILE="$(ls dist/astrbot_plugin_huaji-*.zip | head -n 1)"
+          set -- dist/astrbot_plugin_huaji-*.zip
+          test "$#" -eq 1 && test -f "$1" || exit 1
           scp -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new -o ConnectTimeout=30 \
             -o "ProxyCommand=${PROXY_CMD}" \
-            "$ZIP_FILE" "${DEPLOY_USER}@${DEPLOY_HOST}:/tmp/huaji-plugin.zip"
+            "$1" "${DEPLOY_USER}@${DEPLOY_HOST}:stacks/huajibot-py/.plugin-$GITHUB_SHA.zip"
           ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new -o ConnectTimeout=30 \
             -o "ProxyCommand=${PROXY_CMD}" \
-            "${DEPLOY_USER}@${DEPLOY_HOST}" bash -s <<'EOF'
+            "${DEPLOY_USER}@${DEPLOY_HOST}" bash -s -- "$GITHUB_SHA" <<'EOF'
           set -euo pipefail
-          PLUGIN_DIR="/home/yunacelisse/stacks/huajibot-py/data/plugins/astrbot_plugin_huaji"
-          STAGE_DIR="/tmp/huaji-plugin-stage"
-          rm -rf "$STAGE_DIR"
-          unzip -oq /tmp/huaji-plugin.zip -d "$STAGE_DIR"
-          rm -f /tmp/huaji-plugin.zip
+          cd "$HOME/stacks/huajibot-py"
+          PLUGIN_DIR="data/plugins/astrbot_plugin_huaji"
+          STAGE_DIR="$(mktemp -d)"
+          trap 'rm -r -- "$STAGE_DIR"' EXIT
+          unzip -oq ".plugin-$1.zip" -d "$STAGE_DIR"
+          rm -- ".plugin-$1.zip"
           python3 - "$STAGE_DIR" "$PLUGIN_DIR" <<'PY'
           import os, shutil, sys
           from pathlib import Path
@@ -91,9 +94,29 @@ jobs:
                       d.unlink()
                   shutil.copy2(s, d)
           PY
-          rm -rf "$STAGE_DIR"
           docker restart huajibot-py
-          docker inspect --format '{{.State.Status}}' huajibot-py
+          docker exec -i huajibot-py python -B - "$1" <<'PY'
+          import json, sys, time, urllib.request
+          from urllib.error import HTTPError
+
+          deadline = time.monotonic() + 120
+          while time.monotonic() < deadline:
+              try:
+                  with urllib.request.urlopen("http://127.0.0.1:6186/healthz", timeout=4) as response:
+                      report = json.load(response)
+              except HTTPError as exc:
+                  print("Health check returned", exc.code)
+              except OSError as exc:
+                  print("Waiting for the plugin:", type(exc).__name__)
+              else:
+                  if report.get("revision") != sys.argv[1]:
+                      sys.exit("Deployed revision does not match this build")
+                  print("QQ gateway ready at", report["revision"])
+                  break
+              time.sleep(5)
+          else:
+              sys.exit("The QQ gateway did not become healthy in 120 seconds")
+          PY
           EOF
 
       - name: Cleanup SSH key

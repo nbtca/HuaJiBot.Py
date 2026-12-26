@@ -4,6 +4,7 @@ from datetime import datetime
 
 from aiohttp import web
 
+from . import REVISION, VERSION
 from .services import TZ
 
 
@@ -69,6 +70,8 @@ class Health:
         if bot.summary_failures(datetime.fromtimestamp(now, TZ)):
             problems.append("summary_failed")
         return {
+            "version": VERSION,
+            "revision": REVISION,
             "problems": problems,
             "last_inbound": self.last_inbound,
             "last_receipt": self.last_receipt,
