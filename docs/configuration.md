@@ -4,7 +4,9 @@
 
 插件通过 AstrBot 写入运行日志。当前部署在 AstrBot 的 `data/cmd_config.json` 中启用了 `log_file_enable`，日志级别 `log_level` 为 `INFO`，文件路径 `log_file_path` 为 `logs/astrbot.log`。`log_file_max_mb` 设为 `20`，单文件达到 20 MB 时轮转，AstrBot 保留最近 3 个历史文件。
 
-Docker Compose 通过 `./data:/AstrBot/data` 挂载数据目录。可在宿主机的 Compose 项目目录运行 `tail -f ./data/logs/astrbot.log` 查看实时日志。重启容器或使用同一宿主机数据目录重建容器后，已有日志仍可读取。
+Docker Compose 通过 `./data:/AstrBot/data` 挂载数据目录。有权限的运维人员可在 Compose 项目目录运行 `docker compose exec astrbot tail -f /AstrBot/data/logs/astrbot.log` 查看实时日志。重启容器或使用同一宿主机数据目录重建容器后，已有日志仍可读取。
+
+插件仅为开启日报的群保存聊天记录。AstrBot 的 INFO 日志和事件追踪独立记录消息摘要和发送者信息，可能覆盖其他群。日志按大小轮转，保留时间可能超过日报天数。检查 `trace_enable`、`trace_retention_days` 和 `trace_db_max_mb`，并限制宿主机上配置、数据库、日志及备份目录的访问权限。排查问题时只分享经过脱敏的统计。
 
 ## 后台配置示例
 
@@ -40,7 +42,7 @@ Docker Compose 通过 `./data:/AstrBot/data` 挂载数据目录。可在宿主�
 
 `工单` 命令只在 `repair.reminder_sessions` 列出的群里回复，列出全部进行中的工单，不看创建时间。回复和每日超期提醒都是一张图片卡片，按状态分组，超过 `repair.threshold_days` 的天数标红；图片发不出去时改发同样内容的文字。`repair.since` 只用于每日超期提醒，提醒只统计这个时间之后创建的工单；不填时不发提醒。
 
-`summary.enabled` 才记录群消息，仅记录列出的会话；默认保留 7 天。`summary.scheduled` 控制定时发送，默认北京时间 00:00 总结昨天；一小时内最多重试 3 次，失败次数跨重启保留。群历史无法从 QQ 补取，开启之前的消息不在总结范围内。
+`summary.enabled` 才记录群消息，仅记录列出的会话；默认保留 7 天。`summary.scheduled` 控制定时发送，默认北京时间 00:00 总结昨天。`max_retries` 包含首次调用，默认共 3 次。首次失败后在下一轮调度重试，若仍失败，最后一次会安排在距下次定时任务约一半的时间处，通常是中午。重启后继续已登记的补偿任务。已入队、已取消订阅或超过下次定时时刻的日报不会补发。群历史无法从 QQ 补取，开启之前的消息不在总结范围内。
 
 总结的提示词、分段方式和输出格式照搬 .NET 版。聊天记录按 `summary.max_prompt_chars`（默认 20000 字符）在消息之间切段，单条超长消息拆开时，后续部分标上“（续）”。只有一段时直接生成简报；多段时先逐段提取要点，再合并成简报。`summary.system_prompt` 作为系统提示词，后面接上各阶段的说明，聊天记录作为用户消息发送。结果以 `📊 每日聊天总结 (日期)` 开头，定时推送和手动“总结”命令格式相同。
 
@@ -57,6 +59,10 @@ Docker Compose 通过 `./data:/AstrBot/data` 挂载数据目录。可在宿主�
 保存会先校验整份规则并持久化，再更新运行中的配置引用，后续新通知立即使用新规则。已入队的通知保留生成时的目标和内容。游戏桥连接与事件回调继续使用更新后的目标配置，面板会同步显示群内 `事件` 命令的开关状态。
 
 页面包含配置版本校验，其他页面或群内命令修改规则后，旧页面保存会收到冲突提示。重新读取后可继续编辑。输入校验和持久化失败会保留原配置。
+
+## QQ 健康检查
+
+使用 `qq_official` 时，可在 `extensions_json` 中设置 `"push_api": {"health_enabled": true, "enabled": false, "port": 6186}`。重载后仅开放容器内的 `GET /healthz`。详情见[可靠性与状态](reliability.md)。使用 `qq_official_webhook` 时请保持健康检查关闭，因为该适配器没有相应的 WebSocket 会话。
 
 ## HTTP 推送
 

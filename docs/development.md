@@ -13,7 +13,7 @@ uv run ruff format --check .
 uv run python tools/build.py
 ```
 
-`tools/build.py` 按白名单打包 `dist/astrbot_plugin_huaji-v<版本>.zip`，不会带上本地配置。版本号只在 `metadata.yaml` 中维护。
+`tools/build.py` 按白名单打包 `dist/astrbot_plugin_huaji-v<版本>.zip`，不会带上本地配置。版本号只在 `metadata.yaml` 中维护。CI 构建把 `GITHUB_SHA` 写入 ZIP，保留源码原样。本地构建默认显示 `local`。
 
 `tests/runtime_smoke.py` 需要真实的 AstrBot Python 环境和核心包路径，用模拟消息和模型验证命令入口、插件 Web API、消息回执及撤回请求，不会发出真实消息：
 
@@ -46,7 +46,7 @@ AstrBot 只从插件根目录加载 `main.py`、`metadata.yaml`、`_conf_schema.
 
 ## 部署
 
-推送到 `main` 后，CI 跑完测试会打包并部署到社团的 Mac mini，然后重启 `huajibot-py` 容器。部署步骤见 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)。
+推送到 `main` 后，CI 跑完测试会打包并部署到社团的 Mac mini，然后重启 `huajibot-py` 容器。生产实例需预先启用[本机健康检查](reliability.md)，端口为 6186。部署任务在 120 秒内核对 QQ 连接和运行中的提交号。检查失败时先查容器和应用日志，部署不会自动回滚。部署步骤见 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)。
 
 ## 从 .NET 导出配置转换
 

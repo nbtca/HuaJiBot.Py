@@ -8,11 +8,15 @@
 | Calendar/ReminderTask、ClubAffairsReminder | business.py、runtime.py | 开始前 60 分钟、结束前 5 分钟提醒，社团周预告和次日提醒默认开启，文案、编号 emoji 和负责人提取与 .NET 的纯文本版本一致。提醒改为持久队列，首次启动只补最近 2 分钟的分钟级提醒 |
 | RepairTeam/SaturdayClient、TicketDigest、TicketReminder | business.py、runtime.py | 活动状态分页、详情、最后活动时间、1/3/2 天阈值、每天提醒；`工单` 命令列出全部活动工单，提醒只统计 repair.since 之后创建的工单。详情失败会报错而非返回不完整总数，.NET 版会跳过失败的单张工单。命令回复和超期提醒另外渲染成图片卡片，.NET 版只发文本 |
 | RepairTeam/NsqConnector | transports.py | NSQ V2 IDENTIFY/TLS/AUTH/SUB/RDY/NOP/FIN/REQ、重连；本地协议服务验证心跳与连续收取。TLS 与生产认证仍待真实服务联调 |
-| MessageBridge/Types、Commands、PluginMain | transports.py、runtime.py、main.py | 保持 snake_case 包结构、Bearer 头、群消息转发、玩家列表关联、聊天／进退／死亡／进度事件，新增持久化入服消息回执与离服撤回。`查询` 等待 10 秒，回复“X 玩家列表：”“X 没有玩家在线！”或“查询超时！”，`事件` 的状态和开关回复与 .NET 一致。差异有两处：QQ 官方群消息不带发送者的群身份，所以修改开关改为检查 `admin_ids`，查看状态不限身份；转发给游戏的群消息不带真实群名，使用消息桥的 `name` |
+| MessageBridge/Types、Commands、PluginMain | transports.py、runtime.py、main.py | 保持 snake_case 包结构、Bearer 头、群消息转发、玩家列表关联、聊天／进退／死亡／进度事件，新增持久化入服消息回执与离服撤回。`查询` 在在线名单明确且稳定时收齐回复即返回，最长等待 10 秒，回复“X 玩家列表：”“X 没有玩家在线！”或“查询超时！”，`事件` 的状态和开关回复与 .NET 一致。差异有两处：QQ 官方群消息不带发送者的群身份，所以修改开关改为检查 `admin_ids`，查看状态不限身份；转发给游戏的群消息不带真实群名，使用消息桥的 `name` |
 | GitHubBridge/EventDispatch、ServerlessMQ、ShortLinkApi | github_bridge.py、runtime.py、transports.py | 恢复默认分支、机器人账号和 issue 动作筛选，支持点目录源码推送及元数据过滤、PR 合并摘要、中文图片卡片、头像与统计、短链及 Cloudflare Access 鉴权。兼容原 MQ 包和签名 Webhook，按仓库路由并隔离私有仓库 |
-| DailySummary | summaries.py、state.py、runtime.py、main.py | 明确授权群记录、北京时间日期范围、定时重试、超时与清理。提示词、按消息切段、分段摘要合并、输出标题以及手动总结的回执、超时和失败提示与 .NET 一致，未开启的群不回应。.NET 的独立 `Model` 改为可选的 `summary.provider_id`，需手动填写；原 LiteDB 聊天历史尚待导入 |
+| DailySummary | summaries.py、state.py、runtime.py、main.py | 明确授权群记录、北京时间日期范围、定时重试、超时与清理。生成失败后在下次定时任务前分散重试，重启后沿用原来的次数和时间。提示词、按消息切段、分段摘要合并、输出标题以及手动总结的回执、超时和失败提示与 .NET 一致，未开启的群不回应。.NET 的独立 `Model` 改为可选的 `summary.provider_id`，需手动填写；原 LiteDB 聊天历史尚待导入 |
 | PushPanel/PushRules | push_rules.py、views/push-rules、AstrBot 插件 Web API | 迁移五组规则的可视化编辑，复用 Dashboard 鉴权。保存后更新运行配置，提供输入校验、写盘失败回滚和版本冲突检测。原 /api/rules 由插件扩展 API 承接 |
 | AIChat/ExportFunctions | AstrBot 原生模型 + huaji_calendar、huaji_query 工具 | 保留单轮“问”命令，提供只读业务工具。原多模态、引用会话、人设/MCP 由 AstrBot 原生能力承担，未做与 .NET 逐条行为等价验证 |
+
+## Python 版新增功能
+
+[橘鸦早报](news.md)支持群内查询和定时轮询。运维人员可以在容器内检查 [QQ 连接和投递状态](reliability.md)，通过提交号区分同一插件版本的不同构建。
 
 ## 尚待迁移
 
