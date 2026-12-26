@@ -21,13 +21,21 @@ from .business import (
     timestamp,
 )
 from .github_bridge import GitHubPresentation, build_post, should_broadcast
+from .health import Health
 from .news import News
 from .routing import parse_command
 from .services import CALENDAR_REFRESH, TZ, expand_calendar, player_list
 from .state import State
 from .summaries import Summaries
 from .ticket_card import render_tickets
-from .transports import EVENT_TYPES, MQClient, NSQConsumer, minecraft_message, packet
+from .transports import (
+    EVENT_TYPES,
+    MQClient,
+    NSQConsumer,
+    failure_kind,
+    minecraft_message,
+    packet,
+)
 
 
 class Runtime:
@@ -42,6 +50,7 @@ class Runtime:
         send_media=None,
         send_receipt=None,
         recall=None,
+        platform=None,
     ):
         self.config, self.services, self.send, self.log = config, services, send, log
         data_path.mkdir(parents=True, exist_ok=True)
@@ -53,6 +62,7 @@ class Runtime:
         self.github_client = None
         self.runner = None
         self.observed = {}
+        self.health = Health(self, platform)
         self.last_prune = 0
         self.scheduler_busy = asyncio.Lock()
         self.wake = asyncio.Event()
@@ -373,6 +383,7 @@ class Runtime:
     ):
         if not self.allowed(origin) or is_bot:
             return
+        self.health.last_inbound = time.time()
         now = time.monotonic()
         self.observed = {key: t for key, t in self.observed.items() if now - t < 300}
         key = (origin, message_id)
@@ -564,7 +575,7 @@ class Runtime:
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
-                    self.log(f"{job.__name__} failed: {type(exc).__name__}")
+                    self.log(f"{job.__name__} failed: {failure_kind(exc)}")
             if now.timestamp() - self.last_prune >= 3600:
                 retention = max(
                     1, int(self.config.get("summary", {}).get("retention_days", 7))
@@ -702,9 +713,9 @@ class Runtime:
 
     async def start_http(self):
         cfg = self.config.get("push_api", {})
-        if not cfg.get("enabled"):
+        if not cfg.get("enabled") and not cfg.get("health_enabled"):
             return
-        if len(cfg.get("token", "")) < 24:
+        if cfg.get("enabled") and len(cfg.get("token", "")) < 24:
             raise ValueError("推送接口 token 至少 24 字符")
 
         async def push(request):
@@ -750,8 +761,11 @@ class Runtime:
             return web.json_response({"status": "accepted"}, status=202)
 
         app = web.Application(client_max_size=1_000_000)
-        app.router.add_post("/push", push)
-        app.router.add_post("/github", github)
+        if cfg.get("enabled"):
+            app.router.add_post("/push", push)
+            app.router.add_post("/github", github)
+        if cfg.get("health_enabled"):
+            app.router.add_get("/healthz", self.health.handle)
         self.runner = web.AppRunner(app, access_log=None)
         await self.runner.setup()
         await web.TCPSite(self.runner, "127.0.0.1", int(cfg.get("port", 6186))).start()

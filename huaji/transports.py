@@ -25,6 +25,15 @@ EVENT_TYPES = {
 }
 
 
+def failure_kind(exc):
+    kind = type(exc).__name__
+    certificate = getattr(exc, "certificate_error", exc)
+    code = getattr(certificate, "verify_code", None)
+    if isinstance(code, int):
+        return f"{kind} (verify_code={code})"
+    return kind
+
+
 def packet(kind, data):
     return {"type": kind, "source": SOURCE, "data": data}
 
@@ -118,7 +127,7 @@ class MQClient:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                self.log(f"MQ reconnect: {type(exc).__name__}")
+                self.log(f"MQ reconnect: {failure_kind(exc)}")
             finally:
                 self.socket = None
                 self.server_count = 0
@@ -270,6 +279,6 @@ class NSQConsumer:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                self.log(f"NSQ reconnect: {type(exc).__name__}")
+                self.log(f"NSQ reconnect: {failure_kind(exc)}")
             await asyncio.sleep(delay)
             delay = min(delay * 2, 60)

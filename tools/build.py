@@ -17,6 +17,7 @@ FILES = [
     "huaji/routing.py",
     "huaji/services.py",
     "huaji/state.py",
+    "huaji/health.py",
     "huaji/business.py",
     "huaji/github_bridge.py",
     "huaji/octicons.py",

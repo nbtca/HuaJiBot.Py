@@ -96,6 +96,14 @@ class State:
             (now - 7 * 86400,),
         )
 
+    def delivery_alarms(self, now):
+        return self.db.execute(
+            """SELECT count(*) FILTER (WHERE status='pending' AND due < ?),
+                      count(*) FILTER (WHERE status='failed' AND due >= ?)
+               FROM queue""",
+            (now - 300, now - 86400),
+        ).fetchone()
+
     def counts(self):
         return dict(
             self.db.execute("SELECT status,count(*) FROM queue GROUP BY status")

@@ -124,15 +124,11 @@ class HuajiPlugin(Star):
         await self.services.start()
         qq_delivery = QQGroupDelivery(self.context)
 
-        async def send(origin, text):
-            receipts = await qq_delivery.send(origin, text)
-            logger.info("QQ notification receipt: %s %s", origin, receipts)
-            return True
-
-        async def send_media(origin, text, image):
+        async def send(origin, text, image=None):
             receipts = await qq_delivery.send(origin, text, image)
-            logger.info("QQ notification receipt: %s %s", origin, receipts)
-            return True
+            self.runtime.health.last_receipt = time.time()
+            logger.info("QQ notification receipt received")
+            return receipts
 
         async def llm(origin, text, prompt):
             provider = self.config["summary"][
@@ -150,8 +146,9 @@ class HuajiPlugin(Star):
             send,
             llm,
             logger.warning,
-            send_media=send_media,
-            send_receipt=qq_delivery.send,
+            send_media=send,
+            send_receipt=send,
+            platform=self.context.get_platform_inst,
             recall=qq_delivery.recall,
         )
         try:
@@ -266,6 +263,7 @@ class HuajiPlugin(Star):
             raise
         except Exception as exc:  # noqa: BLE001 - isolate third-party provider failures
             # Do not log URLs, tokens, prompts or exception bodies.
+            self.runtime.health.last_command_error = time.time()
             logger.warning(f"滑稽插件命令失败：{type(exc).__name__}")
             await event.send(
                 event.plain_result("服务暂时不可用，请稍后再试或联系管理员检查配置。")
