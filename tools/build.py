@@ -4,6 +4,7 @@ import json
 import os
 import re
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -11,6 +12,13 @@ FILES = [
     "__init__.py",
     "huaji/__init__.py",
     "main.py",
+    "huaji/ai_port.py",
+    "huaji/commands.py",
+    "huaji/minecraft.py",
+    "huaji/outbox.py",
+    "huaji/scheduler.py",
+    "huaji/shared_io.py",
+    "huaji/webhooks.py",
     "huaji/news.py",
     "huaji/news_card.py",
     "huaji/news_selection.py",
@@ -75,16 +83,24 @@ def build():
         raise ValueError("Expected a full commit SHA in GITHUB_SHA")
     target = ROOT / f"dist/astrbot_plugin_huaji-v{version}.zip"
     target.parent.mkdir(exist_ok=True)
-    with ZipFile(target, "w", ZIP_DEFLATED) as archive:
-        for name in FILES:
-            if revision and name == "huaji/__init__.py":
-                source = (ROOT / name).read_text(encoding="utf-8")
-                archive.writestr(
-                    name,
-                    source.replace('REVISION = "local"', f'REVISION = "{revision}"'),
-                )
-            else:
-                archive.write(ROOT / name, name)
+    with NamedTemporaryFile(dir=target.parent, delete=False) as temporary:
+        staging = Path(temporary.name)
+    try:
+        with ZipFile(staging, "w", ZIP_DEFLATED) as archive:
+            for name in FILES:
+                if revision and name == "huaji/__init__.py":
+                    source = (ROOT / name).read_text(encoding="utf-8")
+                    archive.writestr(
+                        name,
+                        source.replace(
+                            'REVISION = "local"', f'REVISION = "{revision}"'
+                        ),
+                    )
+                else:
+                    archive.write(ROOT / name, name)
+        staging.replace(target)
+    finally:
+        staging.unlink(missing_ok=True)
     print(target)
     return target
 

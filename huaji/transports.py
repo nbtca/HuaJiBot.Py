@@ -2,14 +2,18 @@
 
 import asyncio
 import json
+import re
 import ssl
 import struct
 import uuid
 from contextlib import suppress
+from copy import deepcopy
 
 import aiohttp
 
 from . import VERSION
+from .shared_io import SharedTasks
+from .state import QueueFull
 
 SOURCE = {
     "display_name": "QQGroup",
@@ -23,6 +27,7 @@ EVENT_TYPES = {
     "player_death": "PlayerDeath",
     "player_achievement": "PlayerAchievement",
 }
+_NSQ_NAME = re.compile(r"[.a-zA-Z0-9_-]{1,64}(?:#ephemeral)?")
 
 
 def failure_kind(exc):
@@ -36,6 +41,14 @@ def failure_kind(exc):
 
 def packet(kind, data):
     return {"type": kind, "source": SOURCE, "data": data}
+
+
+class MinecraftPacket(dict):
+    """Give one incoming frame a local ID that survives queue retries."""
+
+    def __init__(self, value):
+        super().__init__(value)
+        self.delivery_id = uuid.uuid4().hex
 
 
 def minecraft_message(value):
@@ -84,6 +97,7 @@ class MQClient:
         self.pending = {}
         self.server_count = 0
         self.roster_revision = 0
+        self._queries = SharedTasks()
 
     async def run(self):
         delay = 1
@@ -104,35 +118,64 @@ class MQClient:
                     max_msg_size=2_000_000,
                 ) as ws:
                     self.socket, delay = ws, 1
-                    async for msg in ws:
-                        if msg.type == aiohttp.WSMsgType.ERROR:
-                            raise ConnectionError("MQ websocket error")
-                        if msg.type != aiohttp.WSMsgType.TEXT:
-                            continue
-                        try:
-                            value = json.loads(msg.data)
-                            if not isinstance(value, dict):
-                                raise ValueError("Invalid MQ packet")
-                            if value.get("type") == "active_clients_change":
-                                self.roster_revision += 1
-                                self.server_count = _minecraft_count(value.get("data"))
-                            elif value.get("type") == "get_player_list_response":
-                                key = value["data"]["request_id"]
-                                if collect := self.pending.get(key):
-                                    collect(value)
-                            else:
-                                await self.receive(value)
-                        except (ValueError, TypeError, KeyError) as exc:
-                            self.log(f"MQ packet rejected: {type(exc).__name__}")
+                    try:
+                        await self._listen(ws)
+                    finally:
+                        self.socket = None
+                        self.server_count = 0
+                        await self._queries.cancel_all()
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 self.log(f"MQ reconnect: {failure_kind(exc)}")
-            finally:
-                self.socket = None
-                self.server_count = 0
             await asyncio.sleep(delay)
             delay = min(60, delay * 2)
+
+    async def _listen(self, ws):
+        async for msg in ws:
+            if msg.type == aiohttp.WSMsgType.ERROR:
+                raise ConnectionError("MQ websocket error")
+            if msg.type != aiohttp.WSMsgType.TEXT:
+                continue
+            try:
+                value = json.loads(msg.data)
+                if not isinstance(value, dict) or not isinstance(
+                    value.get("type"), str
+                ):
+                    raise ValueError("Invalid MQ packet")
+                if value["type"] == "active_clients_change":
+                    self.roster_revision += 1
+                    self.server_count = _minecraft_count(value.get("data"))
+                elif value["type"] == "get_player_list_response":
+                    data = value.get("data")
+                    if not isinstance(data, dict) or not isinstance(
+                        data.get("request_id"), str
+                    ):
+                        raise ValueError("Invalid MQ request ID")
+                    if collect := self.pending.get(data["request_id"]):
+                        collect(value)
+                elif value["type"] in EVENT_TYPES:
+                    await self._receive_minecraft(MinecraftPacket(value))
+                else:
+                    await self.receive(value)
+            except (
+                ValueError,
+                TypeError,
+                KeyError,
+                AttributeError,
+                RecursionError,
+            ) as exc:
+                self.log(f"MQ packet rejected: {type(exc).__name__}")
+
+    async def _receive_minecraft(self, value):
+        # MQ cannot replay a lost frame. Pause intake and retry the same ID so
+        # groups already admitted before the queue filled are not duplicated.
+        while True:
+            try:
+                await self.receive(value)
+                return
+            except QueueFull:
+                await asyncio.sleep(0.5)
 
     async def send(self, value):
         if self.socket is None or self.socket.closed:
@@ -140,6 +183,20 @@ class MQClient:
         await self.socket.send_json(value)
 
     async def query(self, timeout=10):
+        try:
+            return await self._queries.run(
+                (timeout, self.roster_revision),
+                self._collect_players,
+                timeout,
+                clone=deepcopy,
+            )
+        except asyncio.CancelledError:
+            # The socket reader can stop the shared request independently of us.
+            if asyncio.current_task().cancelling():
+                raise
+            raise ConnectionError("MQ disconnected") from None
+
+    async def _collect_players(self, timeout):
         key = uuid.uuid4().hex
         revision = self.roster_revision
         replies = []
@@ -150,16 +207,19 @@ class MQClient:
             if len(replies) >= 100:
                 return
             source = value.get("source", {})
-            if not isinstance(source, dict):
+            if not isinstance(source, dict) or not isinstance(
+                source.get("display_name", ""), str
+            ):
                 raise ValueError("Invalid Minecraft response source")
             replies.append(value)
             if not self.server_count or revision != self.roster_revision:
                 return
             name = source.get("display_name")
+            players = value["data"].get("players")
             if (
-                isinstance(name, str)
-                and name
-                and isinstance(value["data"].get("players"), list)
+                name
+                and isinstance(players, list)
+                and all(isinstance(p, dict) for p in players)
             ):
                 sources.add(name)
             if len(sources) == self.server_count:
@@ -169,10 +229,15 @@ class MQClient:
         try:
             await self.send(packet("get_player_list_request", {"request_id": key}))
             with suppress(TimeoutError):
-                await asyncio.wait_for(complete.wait(), timeout)
-            return replies
+                async with asyncio.timeout(timeout):
+                    await complete.wait()
+        except (asyncio.CancelledError, ConnectionError):
+            # Disconnect ends collection, but replies already received are valid.
+            if not replies:
+                raise
         finally:
             self.pending.pop(key, None)
+        return replies
 
 
 async def read_nsq_frame(reader):
@@ -208,6 +273,10 @@ class NSQConsumer:
         host, sep, port = cfg["address"].rpartition(":")
         if not sep or not host:
             raise ValueError("NSQ address must be host:port")
+        topic, channel = cfg.get("topic"), cfg.get("channel")
+        for name in (topic, channel):
+            if not isinstance(name, str) or not _NSQ_NAME.fullmatch(name):
+                raise ValueError("NSQ topic/channel invalid")
         reader, writer = await asyncio.wait_for(
             asyncio.open_connection(host, int(port)), 15
         )
@@ -233,14 +302,7 @@ class NSQConsumer:
             if features.get("auth_required"):
                 await self.command(writer, "AUTH", cfg.get("secret", "").encode())
                 await self.response(reader, writer)
-            for field in ("topic", "channel"):
-                import re
-
-                if not re.fullmatch(
-                    r"[.a-zA-Z0-9_-]{1,64}(?:#ephemeral)?", cfg.get(field, "")
-                ):
-                    raise ValueError("NSQ topic/channel invalid")
-            await self.command(writer, f"SUB {cfg['topic']} {cfg['channel']}")
+            await self.command(writer, f"SUB {topic} {channel}")
             await self.response(reader, writer)
             await self.command(writer, "RDY 1")
             while True:

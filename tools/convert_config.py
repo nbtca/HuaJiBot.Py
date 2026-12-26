@@ -3,6 +3,7 @@
 import argparse
 import json
 import sys
+from copy import deepcopy
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,7 +14,7 @@ from huaji.configuration import DEFAULT_EXTENSIONS, normalize  # noqa: E402
 def convert(source, mapping):
     schema = json.loads((ROOT / "_conf_schema.json").read_text(encoding="utf-8-sig"))
     result = {k: v["default"] for k, v in schema.items()}
-    extra = json.loads(json.dumps(DEFAULT_EXTENSIONS))
+    extra = deepcopy(DEFAULT_EXTENSIONS)
 
     def session(value):
         if not value:

@@ -517,9 +517,11 @@ async def test_github_websocket_normal_entry_delivers_real_card(tmp_path):
     runtime = Runtime(
         cfg, services, tmp_path, send, None, lambda _: None, send_media=media
     )
+    # The Markdown checkbox is a Twemoji character. Exercise the real
+    # fallback renderer without contacting either public CDN.
+    runtime.github_presentation.assets._download = AsyncMock(side_effect=OSError)
     try:
         await runtime.start()
-        # Card rendering may wait for avatar downloads, which time out after 5 s.
         async with asyncio.timeout(10):
             while not media.await_count:
                 await asyncio.sleep(0.01)

@@ -141,7 +141,8 @@ def build_candidate(raw_config, document, runtime=None):
     current = normalize(raw_config)
     allowed = set(current.get("allowed_sessions", []))
     candidate = copy.deepcopy(dict(raw_config))
-    extensions = {key: copy.deepcopy(current[key]) for key in DEFAULT_EXTENSIONS}
+    # normalize() gives us a fresh copy of all extension settings.
+    extensions = {key: current[key] for key in DEFAULT_EXTENSIONS}
 
     github = object_fields(document["github"], {"groups", "routes"}, "GitHub")
     if not isinstance(github["groups"], dict) or not isinstance(github["routes"], dict):
@@ -173,11 +174,13 @@ def build_candidate(raw_config, document, runtime=None):
     )
     candidate["calendar_enabled"] = flag(calendar["enabled"], "日程查询")
     rules = []
+    calendar_sessions = set()
     for rule in items(calendar["groups"], "日程目标"):
         object_fields(rule, {"session", "mode", "keywords"}, "日程目标")
         origin = sessions([rule["session"]], allowed, "日程目标")[0]
-        if origin in {row["session"] for row in rules}:
+        if origin in calendar_sessions:
             raise ValueError("日程目标重复")
+        calendar_sessions.add(origin)
         if rule["mode"] not in {"all", "whitelist", "blacklist"}:
             raise ValueError("日程模式不正确")
         keywords = [
@@ -262,6 +265,7 @@ def build_candidate(raw_config, document, runtime=None):
         original = current["minecraft_clients"][index]
         old_rules = {rule["session"]: rule for rule in original.get("groups", [])}
         updated = []
+        bridge_sessions = set()
         for rule in items(client["groups"], "游戏桥目标"):
             object_fields(
                 rule,
@@ -276,8 +280,9 @@ def build_candidate(raw_config, document, runtime=None):
                 "游戏桥目标",
             )
             origin = sessions([rule["session"]], allowed, "游戏桥目标")[0]
-            if origin in {row["session"] for row in updated}:
+            if origin in bridge_sessions:
                 raise ValueError("游戏桥目标重复")
+            bridge_sessions.add(origin)
             disabled = items(rule["disabled_events"], "游戏事件")
             if any(
                 not isinstance(value, str) or value not in EVENTS for value in disabled
@@ -380,14 +385,14 @@ class PushRulesPanel:
                 self.raw_config.clear()
                 self.raw_config.update(previous)
                 raise
-            # Preserve dictionaries captured by running game-client callbacks.
-            for index, old in enumerate(self.plugin.config["minecraft_clients"]):
+            # Publish synchronously, retaining references held by live services.
+            current = self.plugin.config
+            for section in ("github", "summary"):
+                current[section].update(normalized[section])
+                normalized[section] = current[section]
+            for index, old in enumerate(current["minecraft_clients"]):
                 old["groups"] = normalized["minecraft_clients"][index]["groups"]
                 normalized["minecraft_clients"][index] = old
-            self.plugin.config.clear()
-            self.plugin.config.update(normalized)
-            runtime = self.plugin.runtime
-            if runtime:
-                runtime.summary.config = normalized["summary"]
-                runtime.github_presentation.config = normalized["github"]
+            current.clear()
+            current.update(normalized)
             return self.snapshot()

@@ -47,6 +47,12 @@
     "hint": "单实例查询地址；多实例在 extensions_json 的 minecraft_servers 中配置 name 和 address。",
     "default": ""
   },
+  "ai_auto_reply_enabled": {
+    "type": "bool",
+    "description": "启用被 @ 时的 AI 回复（实验性）",
+    "hint": "默认关闭；仅限授权群、纯文本，不使用工具或历史。提示词注入防护无法保证完全有效。",
+    "default": false
+  },
   "ai_enabled": {
     "type": "bool",
     "description": "启用显式 ai／问 命令",
@@ -60,7 +66,7 @@
   "extensions_json": {
     "type": "text",
     "description": "高级业务配置 JSON（保存后重载插件）",
-    "hint": "日历提醒、维修/NSQ、GitHub、游戏桥、日报、推送接口。参考 config/extensions.example.json；所有目标使用完整 UMO。凭证只存本机，不提交仓库。",
+    "hint": "日历提醒、维修/NSQ、GitHub、游戏桥、群聊日报、橘鸦早报、推送接口。参考 config/extensions.example.json，所有目标使用完整 UMO。凭证只存本机，不提交仓库。",
     "default": "{}",
     "editor_mode": true,
     "editor_language": "json"

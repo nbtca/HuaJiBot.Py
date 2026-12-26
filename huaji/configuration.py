@@ -1,5 +1,6 @@
 import json
 import math
+from copy import deepcopy
 from urllib.parse import urlsplit
 
 DEFAULT_EXTENSIONS = {
@@ -74,25 +75,24 @@ DEFAULT_EXTENSIONS = {
 }
 
 
-def merge(left, right):
-    result = json.loads(json.dumps(left))
-    for key, value in right.items():
-        if key not in left:
+def _merge_extensions(result, overrides):
+    """Apply parsed JSON to a private copy of the defaults, validating as we go."""
+    for key, value in overrides.items():
+        if key not in result:
             raise ValueError(f"Unknown configuration key: {key}")
-        if isinstance(left[key], dict):
+        default = result[key]
+        if isinstance(default, dict):
             if not isinstance(value, dict):
                 raise ValueError(f"Expected object: {key}")
-            result[key] = (
-                value if key in {"routes", "groups"} else merge(left[key], value)
-            )
-        else:
-            if type(left[key]) is float:
-                if type(value) not in {int, float} or not math.isfinite(value):
-                    raise ValueError(f"Invalid configuration type: {key}")
-            elif not isinstance(value, type(left[key])):
+            if key not in {"routes", "groups"}:
+                _merge_extensions(default, value)
+                continue
+        elif type(default) is float:
+            if type(value) not in {int, float} or not math.isfinite(value):
                 raise ValueError(f"Invalid configuration type: {key}")
-            result[key] = value
-    return result
+        elif type(value) is not type(default):
+            raise ValueError(f"Invalid configuration type: {key}")
+        result[key] = value
 
 
 def normalize(raw):
@@ -102,15 +102,21 @@ def normalize(raw):
         raise ValueError("extensions_json 必须是 JSON 对象")
     if isinstance(extra.get("news"), dict):
         extra["news"].pop("at", None)  # Legacy fixed broadcast time.
-    result.update(merge(DEFAULT_EXTENSIONS, extra))
+    extensions = deepcopy(DEFAULT_EXTENSIONS)
+    _merge_extensions(extensions, extra)
+    result.update(extensions)
     sessions = result.get("allowed_sessions", [])
     if not isinstance(sessions, list) or any(
         not isinstance(o, str) or ":GroupMessage:" not in o for o in sessions
     ):
         raise ValueError("allowed_sessions 必须使用完整群会话 UMO")
 
+    allowed = set(sessions)
+
     def targets(values):
-        if not isinstance(values, list) or any(v not in sessions for v in values):
+        if not isinstance(values, list) or any(
+            not isinstance(v, str) or v not in allowed for v in values
+        ):
             raise ValueError("通知目标必须在 allowed_sessions 中")
 
     for rule in result["calendar_reminders"]:
@@ -126,6 +132,8 @@ def normalize(raw):
     if result["repair"]["raw_session"]:
         targets([result["repair"]["raw_session"]])
     targets(result["summary"]["sessions"])
+    if result["news"]["enabled"]:
+        targets(result["news"]["sessions"])
     github = result["github"]
     if (
         github["enabled"]

@@ -4,6 +4,7 @@ import asyncio
 import json
 import re
 import time
+from collections import OrderedDict
 from datetime import date, datetime, timedelta
 from datetime import time as dt_time
 from pathlib import Path
@@ -14,7 +15,12 @@ from dateutil.rrule import rrulestr
 from icalendar import Calendar
 from mcstatus import JavaServer
 
+from .shared_io import SharedTasks, read_limited
+
 TZ = ZoneInfo("Asia/Shanghai")
+_MAX_DOWNLOADS = 8
+_CACHE_ENTRIES = 100
+_CACHE_BYTES = 16 * 1024 * 1024
 CALENDAR_REFRESH = 240
 # Commands serve a stale calendar this long when refreshes fail, then fetch inline.
 CALENDAR_MAX_AGE = 3600
@@ -86,8 +92,9 @@ def occurrences(cal, start, end):
     for event in expand_calendar(cal, start, end):
         if not notification_allowed(event):
             continue
-        begin = local_datetime(event.decoded("DTSTART"))
-        finish = local_datetime(event.decoded("DTEND", event.decoded("DTSTART")))
+        value = event.decoded("DTSTART")
+        begin = local_datetime(value)
+        finish = local_datetime(event.decoded("DTEND", value))
         if begin < end and (finish > start or finish == begin >= start):
             rows.append((begin, finish, event))
     rows.sort(key=lambda row: row[0])
@@ -190,18 +197,19 @@ def expand_calendar(cal, start_window, end_window):
     for event in source:
         if event.get("RECURRENCE-ID") or not event.get("DTSTART"):
             continue
-        start = local_datetime(event.decoded("DTSTART"))
-        end = local_datetime(event.decoded("DTEND", event.decoded("DTSTART")))
+        seed = event.decoded("DTSTART")
+        all_day = not isinstance(seed, datetime)
+        start = local_datetime(seed)
+        end = local_datetime(event.decoded("DTEND", seed))
         duration = event.decoded("DURATION", end - start)
-        if not isinstance(event.decoded("DTSTART"), datetime) and not duration:
+        if all_day and not duration:
             duration = timedelta(days=1)
         dates = {start}
         if event.get("RRULE"):
-            seed = event.decoded("DTSTART")
-            if isinstance(seed, datetime):
-                seed = seed if seed.tzinfo else seed.replace(tzinfo=TZ)
-            else:
+            if all_day:
                 seed = datetime.combine(seed, dt_time.min)
+            elif seed.tzinfo is None:
+                seed = seed.replace(tzinfo=TZ)
             rule = rrulestr(event["RRULE"].to_ical().decode(), dtstart=seed)
             for index, occurrence in enumerate(rule):
                 occurrence = local_datetime(occurrence)
@@ -230,7 +238,6 @@ def expand_calendar(cal, start_window, end_window):
             instance = event.copy()
             instance.pop("DTSTART", None)
             instance.pop("DTEND", None)
-            all_day = not isinstance(event.decoded("DTSTART"), datetime)
             instance.add("DTSTART", occurrence.date() if all_day else occurrence)
             instance.add(
                 "DTEND",
@@ -250,17 +257,31 @@ class Services:
     def __init__(self, config):
         self.config = config
         self.http = None
-        self.cache = {}
-        self.inflight = {}
+        self.cache = OrderedDict()
+        self._cache_bytes = 0
+        self._lifecycle = asyncio.Lock()
+        self._downloads = asyncio.Semaphore(_MAX_DOWNLOADS)
+        self.inflight = SharedTasks()
         self.parsed = None
-        self.calendar_lock = asyncio.Lock()
 
     async def start(self):
-        self.http = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15))
+        async with self._lifecycle:
+            if self.http is None:
+                self.http = aiohttp.ClientSession(
+                    timeout=aiohttp.ClientTimeout(total=15)
+                )
 
     async def close(self):
-        if self.http:
-            await self.http.close()
+        async with self._lifecycle:
+            http, self.http = self.http, None
+            try:
+                await self.inflight.cancel_all()
+            finally:
+                self.cache.clear()
+                self._cache_bytes = 0
+                self.parsed = None
+                if http is not None:
+                    await http.close()
 
     async def download(self, url):
         if not url.startswith(("https://", "http://")):
@@ -269,42 +290,41 @@ class Services:
             raise RuntimeError("服务未初始化")
         async with self.http.get(url) as response:
             response.raise_for_status()
-            content = bytearray()
-            async for chunk in response.content.iter_chunked(65536):
-                content.extend(chunk)
-                if len(content) > 2_000_000:
-                    raise ValueError("服务响应超过 2 MB")
-        return bytes(content)
+            return await read_limited(response, 2_000_000, "服务响应超过 2 MB")
 
     async def fetch(self, url, ttl=60):
         cached = self.cache.get(url)
         if cached and time.monotonic() - cached[0] < ttl:
+            self.cache.move_to_end(url)
             return cached[1]
-        # Concurrent callers for the same URL share one download.
-        task = self.inflight.get(url)
-        if task is None:
-            task = asyncio.ensure_future(self.download(url))
-            self.inflight[url] = task
-            task.add_done_callback(lambda _: self.inflight.pop(url, None))
-        raw = await asyncio.shield(task)
-        if len(self.cache) >= 100:
-            self.cache.clear()
+        return await self.inflight.run(url, self._fetch, url)
+
+    async def _fetch(self, url):
+        async with self._downloads:
+            raw = await self.download(url)
+        if previous := self.cache.pop(url, None):
+            self._cache_bytes -= len(previous[1])
         self.cache[url] = (time.monotonic(), raw)
+        self._cache_bytes += len(raw)
+        while len(self.cache) > _CACHE_ENTRIES or self._cache_bytes > _CACHE_BYTES:
+            _, (_, evicted) = self.cache.popitem(last=False)
+            self._cache_bytes -= len(evicted)
         return raw
 
     async def calendar_data(self, max_age=CALENDAR_MAX_AGE):
         """Return the parsed calendar, downloading inline only when none is fresh enough."""
+        url = self.config.get("calendar_url", "")
         parsed = self.parsed
-        if parsed and time.monotonic() - parsed[0] < max_age:
+        if parsed and parsed[2] == url and time.monotonic() - parsed[0] < max_age:
             return parsed[1]
-        async with self.calendar_lock:
-            parsed = self.parsed
-            if parsed and time.monotonic() - parsed[0] < max_age:
-                return parsed[1]
-            raw = await self.download(self.config.get("calendar_url", ""))
-            cal = await asyncio.to_thread(Calendar.from_ical, raw)
-            self.parsed = (time.monotonic(), cal)
-            return cal
+        return await self.inflight.run(("calendar", url), self._refresh_calendar, url)
+
+    async def _refresh_calendar(self, url):
+        raw = await self.fetch(url, ttl=0)
+        # The scheduler keys expanded occurrences by identity for one refresh period.
+        cal = await asyncio.to_thread(Calendar.from_ical, raw)
+        self.parsed = (time.monotonic(), cal, url)
+        return cal
 
     async def calendar(self, render, *args):
         if not self.config.get("calendar_enabled", False):
@@ -338,10 +358,17 @@ class Services:
         return await self.minecraft_status({"name": "Minecraft", "address": address})
 
     async def minecraft_status(self, target, bridge_players=None):
-        address = target["address"].strip()
         name = target["name"]
         if bridge_players is not None:
             return player_list(name, bridge_players)
+        if path := target.get("player_snapshot"):
+            try:
+                players = await asyncio.to_thread(snapshot_players, path)
+            except (OSError, ValueError):
+                pass  # Fall back to the status response and its player sample.
+            else:
+                return player_list(name, players)
+        address = target["address"].strip()
         status = None
         try:
             server = await JavaServer.async_lookup(address, timeout=5)
@@ -349,13 +376,8 @@ class Services:
             lines = [f"{name}：{status.players.online} 人在线"]
         except Exception as exc:
             lines = [f"{name}：状态查询失败（{type(exc).__name__}）"]
-        if path := target.get("player_snapshot"):
-            try:
-                players = await asyncio.to_thread(snapshot_players, path)
-            except (OSError, ValueError):
-                lines.append("玩家详情暂不可用（快照缺失、过期或无效）")
-            else:
-                return player_list(name, players)
+        if path:
+            lines.append("玩家详情暂不可用（快照缺失、过期或无效）")
         if status and (sample := getattr(status.players, "sample", None)):
             lines.append("状态响应中的玩家样本：")
             lines.extend(bounded_text(p.name, 64) for p in sample)

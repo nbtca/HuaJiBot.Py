@@ -7,15 +7,22 @@ import time
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from uuid import uuid4
 
 import emoji
 from PIL import Image, ImageDraw, ImageFont
 
+from .shared_io import SharedTasks, finish_write, read_limited
+
 TWEMOJI_VERSION = "17.0.0"
+_ASSET_CONCURRENCY = 6
 
 
 def units(text):
     """Yield complete emoji sequences and individual non-emoji characters."""
+    if len(text) == 1 or text.isascii():
+        yield from text
+        return
     position = 0
     for match in emoji.emoji_list(text):
         yield from text[position : match["match_start"]]
@@ -30,6 +37,11 @@ def emoji_key(value):
     return "-".join(f"{ord(character):x}" for character in value)
 
 
+def _emoji_keys(text):
+    values = dict.fromkeys(match["emoji"] for match in emoji.emoji_list(text))
+    return {value: emoji_key(value) for value in values}
+
+
 def image_bytes(raw, size_limit):
     with Image.open(io.BytesIO(raw)) as image:
         if image.width * image.height > 4_000_000:
@@ -41,65 +53,75 @@ def image_bytes(raw, size_limit):
         return output.getvalue()
 
 
+@lru_cache(maxsize=128)
+def _cached_png(path, size, mtime_ns, length):
+    # Keep only validated thumbnails. A change on disk invalidates the entry.
+    return image_bytes(path.read_bytes(), size)
+
+
+def _read_asset(path, size, limit):
+    try:
+        stat = path.stat()
+        if stat.st_size <= limit:
+            data = _cached_png(path, size, stat.st_mtime_ns, stat.st_size)
+            return data, time.time() - stat.st_mtime < 7 * 86400
+    except (OSError, ValueError, Image.DecompressionBombError):
+        pass
+    return None, False
+
+
+def save_png(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # A cancelled caller can retry while the first worker is finishing its write.
+    temporary = path.with_suffix(f".{uuid4().hex}.tmp")
+    try:
+        if isinstance(data, Image.Image):
+            data.save(temporary, format="PNG")
+        else:
+            temporary.write_bytes(data)
+        temporary.replace(path)
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
 class CardAssets:
     def __init__(self, http, directory, log):
         self.http, self.directory, self.log = http, directory, log
-        self.pending = {}
-        self.semaphore = asyncio.Semaphore(6)
+        self.pending = SharedTasks()
+        self.semaphore = asyncio.Semaphore(_ASSET_CONCURRENCY)
+        self._reads = asyncio.Semaphore(_ASSET_CONCURRENCY)
 
     async def get(self, key, urls, limit, size):
-        if key in self.pending:
-            return await self.pending[key]
-        task = asyncio.create_task(self.load(key, urls, limit, size))
-        self.pending[key] = task
-        try:
-            return await task
-        finally:
-            if self.pending.get(key) is task:
-                self.pending.pop(key, None)
+        return await self.pending.run(key, self.load, key, urls, limit, size)
 
     async def load(self, key, urls, limit, size):
         path = self.directory / (hashlib.sha256(key.encode()).hexdigest() + ".png")
-        cached = None
-        try:
-            cached = image_bytes(path.read_bytes(), size)
-            if time.time() - path.stat().st_mtime < 7 * 86400:
-                return cached
-        except (OSError, ValueError, Image.DecompressionBombError):
-            cached = None
+        async with self._reads:
+            cached, fresh = await asyncio.to_thread(_read_asset, path, size, limit)
+        if fresh:
+            return cached
         try:
             async with self.semaphore, asyncio.timeout(5):
                 for url in urls:
                     try:
                         async with asyncio.timeout(4):
-                            async with self.http.get(
-                                url, allow_redirects=False
-                            ) as response:
-                                if response.status != 200:
-                                    continue
-                                raw = bytearray()
-                                async for chunk in response.content.iter_chunked(65536):
-                                    raw.extend(chunk)
-                                    if len(raw) > limit:
-                                        raise ValueError(
-                                            "Card asset response too large"
-                                        )
-                            result = image_bytes(bytes(raw), size)
-                        path.parent.mkdir(parents=True, exist_ok=True)
-                        temporary = path.with_suffix(".tmp")
-                        temporary.write_bytes(result)
-                        temporary.replace(path)
+                            result = await self._download(url, limit, size)
+                        await finish_write(save_png, path, result)
                         return result
-                    except asyncio.CancelledError:
-                        raise
                     except Exception:
                         continue
-        except asyncio.CancelledError:
-            raise
-        except Exception:
+        except TimeoutError:
             pass
         self.log("Card asset download unavailable; using cached or local fallback.")
         return cached
+
+    async def _download(self, url, limit, size):
+        async with self.http.get(url, allow_redirects=False) as response:
+            if response.status != 200:
+                raise ValueError("Card asset unavailable")
+            raw = await read_limited(response, limit, "Card asset response too large")
+        return await asyncio.to_thread(image_bytes, raw, size)
 
     async def avatar(self, url):
         parts = urlsplit(url)
@@ -113,37 +135,44 @@ class CardAssets:
         return await self.get("avatar:" + sized, [sized], 524288, 96)
 
     async def emojis(self, text):
-        values = list(dict.fromkeys(item["emoji"] for item in emoji.emoji_list(text)))
-        tasks = {}
-        for value in values:
-            key = emoji_key(value)
-            urls = [
-                f"https://cdn.jsdelivr.net/gh/jdecked/twemoji@{TWEMOJI_VERSION}/assets/72x72/{key}.png",
-                f"https://raw.githubusercontent.com/jdecked/twemoji/v{TWEMOJI_VERSION}/assets/72x72/{key}.png",
-            ]
-            tasks[value] = asyncio.create_task(
-                self.get("twemoji:" + TWEMOJI_VERSION + ":" + key, urls, 65536, 72)
-            )
-        if not tasks:
+        if text.isascii():
             return {}
+        keys = await asyncio.to_thread(_emoji_keys, text)
+        if not keys:
+            return {}
+        # Multiple spellings (e.g. with and without VS16) can use one PNG.
+        unique = dict.fromkeys(keys.values())
+        queue = iter(unique)
+        images = {}
+
+        async def worker():
+            for key in queue:
+                urls = [
+                    f"https://cdn.jsdelivr.net/gh/jdecked/twemoji@{TWEMOJI_VERSION}/assets/72x72/{key}.png",
+                    f"https://raw.githubusercontent.com/jdecked/twemoji/v{TWEMOJI_VERSION}/assets/72x72/{key}.png",
+                ]
+                try:
+                    data = await self.get(
+                        "twemoji:" + TWEMOJI_VERSION + ":" + key, urls, 65536, 72
+                    )
+                except Exception:
+                    continue
+                if data:
+                    images[key] = data
+
         try:
-            done, pending = await asyncio.wait(tasks.values(), timeout=5.5)
-            for task in pending:
-                task.cancel()
-            await asyncio.gather(*pending, return_exceptions=True)
-            return {
-                value: task.result()
-                for value, task in tasks.items()
-                if task in done
-                and not task.cancelled()
-                and task.exception() is None
-                and task.result()
-            }
-        finally:
-            for task in tasks.values():
-                if not task.done():
-                    task.cancel()
-            await asyncio.gather(*tasks.values(), return_exceptions=True)
+            async with asyncio.timeout(5.5), asyncio.TaskGroup() as group:
+                for _ in range(min(_ASSET_CONCURRENCY, len(unique))):
+                    group.create_task(worker())
+        except TimeoutError:
+            pass
+        return {value: images[key] for value, key in keys.items() if key in images}
+
+
+@lru_cache(maxsize=128)
+def _emoji_tile(raw, size):
+    with Image.open(io.BytesIO(raw)) as asset:
+        return asset.convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)
 
 
 FONT_DIRECTORY = Path(__file__).resolve().parents[1] / "assets/fonts"
@@ -180,6 +209,7 @@ class CardFont:
         if extra and Path(extra).is_file():
             self.paths.append(Path(extra))
         self.widths = {}
+        self._labels = {}
 
     def face(self, character):
         for path in self.paths[:-1]:
@@ -211,22 +241,21 @@ class CardFont:
                     (x, y + ascent - face.getmetrics()[0]), value, font=face, fill=fill
                 )
             elif raw := self.assets.get(value):
-                with Image.open(io.BytesIO(raw)) as asset:
-                    rendered = asset.convert("RGBA").resize(
-                        (self.size, self.size), Image.Resampling.LANCZOS
-                    )
-                    image.paste(
-                        rendered,
-                        (round(x), round(y + ascent - self.size * 0.9)),
-                        rendered,
-                    )
+                rendered = _emoji_tile(bytes(raw), self.size)
+                image.paste(
+                    rendered,
+                    (round(x), round(y + ascent - self.size * 0.9)),
+                    rendered,
+                )
             else:
                 # Preserve meaning without drawing a missing-glyph box offline.
-                name = emoji.demojize(value, language="alias").strip(":")
+                if value not in self._labels:
+                    name = emoji.demojize(value, language="alias").strip(":")
+                    self._labels[value] = name[:4]
                 small = _face(self.paths[0], max(8, self.size // 3))
                 draw.text(
                     (x, y + ascent - small.getmetrics()[0]),
-                    name[:4],
+                    self._labels[value],
                     font=small,
                     fill=fill,
                 )

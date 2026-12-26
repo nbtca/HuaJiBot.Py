@@ -10,6 +10,7 @@ from xml.etree import ElementTree
 from .news_card import render_news
 from .news_selection import PROMPT, Story, candidates, quota, render, reorder
 from .services import TZ
+from .shared_io import finish_write, read_limited
 
 FEED = "https://daily.juya.uk/rss.xml"
 CACHE = "juya:selection:v1"
@@ -112,6 +113,18 @@ class News:
         # Keep existing opt-ins and opt-outs when upgrading from timed broadcasts.
         return bool(self.store.get("juya:at:" + origin, origin in self.sessions))
 
+    def _subscribers(self):
+        allowed = self.r.config.get("allowed_sessions", [])
+        if not allowed:
+            return
+        # Load legacy overrides once, preserving the configured order for ranking.
+        overrides = self.store.namespace("juya:at:")
+        if not self.sessions and not overrides:
+            return
+        for origin in allowed:
+            if overrides.get(origin, origin in self.sessions):
+                yield origin
+
     async def compile(self, feeds):
         # Freeze each day's choices across RSS edits, concurrent queries and restarts.
         today = str(datetime.now(TZ).date())
@@ -125,21 +138,13 @@ class News:
                 continue
             rows = candidates(day, feeds)
             total = len(feed[0])
-            origin = next(
-                (
-                    o
-                    for o in self.r.config.get("allowed_sessions", [])
-                    if self.receives(o)
-                ),
-                None,
-            )
             if (
                 day == today
                 and total > 15
                 and len(rows) > quota(total)
                 and self.llm
-                and origin
                 and self.store.get("juya:ranked") != day
+                and (origin := next(self._subscribers(), None))
             ):
                 pool = [s for s in rows if s.score > 10][:30]
                 if len(pool) > quota(total):
@@ -184,12 +189,8 @@ class News:
                     FEED, headers=headers, allow_redirects=False, timeout=12
                 ) as response:
                     if response.status == 200:
-                        data = bytearray()
-                        async for chunk in response.content.iter_chunked(65536):
-                            data.extend(chunk)
-                            if len(data) > 4000000:
-                                raise ValueError("Feed too large")
-                        feeds = await asyncio.to_thread(parse_feed, bytes(data))
+                        data = await read_limited(response, 4_000_000, "Feed too large")
+                        feeds = await asyncio.to_thread(parse_feed, data)
                         issues = await self.compile(feeds)
                         state = dict(
                             issues=issues,
@@ -213,20 +214,19 @@ class News:
     async def card(self, day, body):
         try:
             async with self.card_lock:
-                return await asyncio.to_thread(
-                    render_news, self.r.card_directory, day, body
-                )
+                return await finish_write(render_news, self.r.card_directory, day, body)
         except Exception as exc:
             self.r.log(f"Juya card fallback: {type(exc).__name__}")
             return None
 
     async def tick(self, now):
+        subscribers = list(self._subscribers())
+        if not subscribers:
+            return
         day = str(now.astimezone(TZ).date())
-        targets = []
-        for origin in self.r.config.get("allowed_sessions", []):
-            key = f"news:juya:{day}:{origin}"
-            if self.receives(origin) and not self.store.get("accepted:" + key):
-                targets.append((origin, key))
+        prefix = f"news:juya:{day}:"
+        accepted = self.store.namespace("accepted:" + prefix)
+        targets = [origin for origin in subscribers if not accepted.get(origin)]
         if targets and (body := (await self.refresh()).get(day)):
             image = await self.card(day, body) if self.r.send_media else None
             payload = (
@@ -234,8 +234,8 @@ class News:
                 if image
                 else None
             )
-            for origin, key in targets:
-                self.r.enqueue(key, origin, body, payload=payload)
+            for origin in targets:
+                self.r.enqueue(prefix + origin, origin, body, payload=payload)
 
     async def command(self, arg, reply_card=None):
         if arg.strip() not in ("", "早报"):

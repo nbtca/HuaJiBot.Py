@@ -2,6 +2,8 @@ import importlib.util
 from pathlib import Path
 from zipfile import ZipFile
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -19,6 +21,17 @@ def test_archive_includes_license_and_only_declared_source(tmp_path, monkeypatch
     archive = module.build()
     with ZipFile(archive) as package:
         assert package.testzip() is None
+        assert len(package.namelist()) == len(set(module.FILES))
         assert set(package.namelist()) == set(module.FILES)
+        assert {
+            path.relative_to(ROOT).as_posix() for path in (ROOT / "huaji").glob("*.py")
+        } <= set(package.namelist())
         assert "GNU AFFERO GENERAL PUBLIC LICENSE" in package.read("LICENSE").decode()
         assert b"nbtca/HuaJiBot.NET" in package.read("NOTICE")
+
+    original = archive.read_bytes()
+    (tmp_path / "main.py").unlink()
+    with pytest.raises(FileNotFoundError):
+        module.build()
+    assert archive.read_bytes() == original
+    assert list(archive.parent.iterdir()) == [archive]

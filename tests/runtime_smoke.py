@@ -82,9 +82,24 @@ async def check():
         return e.send.await_args.args[0].get_plain_text()
 
     temp = tempfile.TemporaryDirectory()
-    with patch.object(module.StarTools, "get_data_dir", return_value=Path(temp.name)):
-        await plugin.initialize()
+    start = module.Runtime.start
+
+    async def delayed_start(runtime):
+        await asyncio.sleep(0)  # Simulate yielding while the web listener binds.
+        assert plugin.runtime is plugin.commands is None
+        await start(runtime)
+
     try:
+        with (
+            patch.object(
+                module.StarTools, "get_data_dir", return_value=Path(temp.name)
+            ),
+            patch.object(
+                module.Runtime, "start", autospec=True, side_effect=delayed_start
+            ) as starts,
+        ):
+            await asyncio.gather(plugin.initialize(), plugin.initialize())
+            starts.assert_awaited_once()
         e = event("帮助", "a")
         await plugin.on_command(e)
         assert e.send.await_count == 1
@@ -141,6 +156,12 @@ async def check():
         assert (
             context.llm_generate.await_args.kwargs["chat_provider_id"]
             == "summary-provider"
+        )
+        e = event("ai hello", "explicit-provider")
+        await plugin.on_command(e)
+        assert (
+            context.llm_generate.await_args.kwargs["chat_provider_id"]
+            == "test-provider"
         )
 
         calendar_text = "学习会\nhttps://meeting.tencent.com/dm/example"
@@ -223,6 +244,29 @@ async def check():
         image = plugin.runtime.card_directory / "smoke.png"
         image.parent.mkdir(parents=True, exist_ok=True)
         Image.new("RGB", (16, 16)).save(image)
+        today = str(datetime.now(TZ).date())
+        with (
+            patch.object(
+                plugin.runtime.news, "refresh", AsyncMock(return_value={today: "news"})
+            ),
+            patch.object(
+                plugin.runtime.news, "card", AsyncMock(return_value=str(image))
+            ),
+        ):
+            e = event("/资讯", "news-card")
+            await plugin.on_command(e)
+            e.send.assert_awaited_once()
+            card = e.send.await_args.args[0]
+            assert card.use_markdown_ is False
+            assert card.get_plain_text() == f"https://daily.juya.uk/issues/{today}/"
+            assert [c.path for c in card.chain if type(c).__name__ == "Image"] == [
+                str(image)
+            ]
+            e = event("/早报", "news-fallback")
+            e.send.side_effect = [ConnectionError(), None]
+            await plugin.on_command(e)
+            assert text_of(e) == "news"
+
         plugin.runtime.enqueue(
             "github:smoke",
             "bot:GroupMessage:test",
@@ -238,6 +282,7 @@ async def check():
             media={"file_info": "uploaded-image"},
         )
         assert plugin.runtime.store.counts() == {"sent": 1}
+        assert plugin.runtime.health.last_receipt is not None
         notification_api.post_group_message.return_value = {}
         plugin.runtime.enqueue("missing-receipt", "bot:GroupMessage:test", "retry")
         await plugin.runtime.delivery_once()
@@ -283,9 +328,17 @@ async def check():
             route.method == "DELETE" and route.parameters["message_id"] == "join%2Ftest"
         )
         assert route.parameters["group_openid"] == "group"
+        with patch.object(
+            plugin.services, "calendar", AsyncMock(side_effect=RuntimeError)
+        ):
+            e = event("/schedule", "command-failure")
+            await plugin.on_command(e)
+            assert "服务暂时不可用" in text_of(e)
+            assert plugin.runtime.health.last_command_error is not None
     finally:
         await plugin.terminate()
         temp.cleanup()
+    assert plugin.runtime is plugin.commands is None
     print("AstrBot runtime smoke checks passed; no real network/model/message calls.")
 
 

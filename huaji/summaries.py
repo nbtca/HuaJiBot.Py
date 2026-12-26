@@ -19,7 +19,7 @@ class SummaryError(Exception):
     """A failure whose message is safe to show in the group."""
 
 
-def chunks(rows, size, day):
+def chunks(rows, size, day, *, max_chunks=None):
     """Split (timestamp, sender, text) rows into labelled prompts of at most size chars.
 
     Messages longer than a chunk continue on lines marked （续）.
@@ -38,6 +38,8 @@ def chunks(rows, size, day):
             offset += capacity
             if payload and len(payload) + len(line) + 1 > limit:
                 payloads.append(payload)
+                if max_chunks is not None and len(payloads) >= max_chunks:
+                    raise SummaryError("总结超过模型调用预算")
                 payload = ""
             payload += line + "\n"
             if offset >= len(text):
@@ -69,8 +71,13 @@ def merge_batches(summaries, day):
 
 class Summaries:
     def __init__(self, store, config, llm):
-        self.store, self.config, self.llm = store, config, llm
+        self.store, self.llm = store, llm
+        self._config = config if callable(config) else lambda: config
         self.busy = set()
+
+    @property
+    def config(self):
+        return self._config()
 
     async def ask(self, origin, instructions, text):
         prompt = self.config.get("system_prompt", PROMPT) + "\n" + instructions
@@ -86,10 +93,16 @@ class Summaries:
         try:
             async with asyncio.timeout(self.config.get("timeout_seconds", 600)):
                 start = datetime.combine(day, datetime.min.time(), TZ)
-                rows = self.store.history(
+                rows = self.store.iter_history(
                     origin, start.timestamp(), (start + timedelta(days=1)).timestamp()
                 )
-                if len(rows) < self.config.get("min_messages", 10):
+                minimum = self.config.get("min_messages", 10)
+                if minimum and not self.store.has_history(
+                    origin,
+                    start.timestamp(),
+                    (start + timedelta(days=1)).timestamp(),
+                    minimum,
+                ):
                     return None
                 summary = await self.pipeline(origin, rows, day)
                 return f"📊 每日聊天总结 ({day})\n{summary.strip()}"
@@ -97,11 +110,14 @@ class Summaries:
             self.busy.discard(origin)
 
     async def pipeline(self, origin, rows, day):
-        parts = chunks(rows, self.config.get("max_prompt_chars", 20000), day)
+        parts = chunks(
+            rows,
+            self.config.get("max_prompt_chars", 20000),
+            day,
+            max_chunks=self.config.get("max_chunks", 30),
+        )
         if not parts:
             raise SummaryError("没有可总结的消息")
-        if len(parts) > self.config.get("max_chunks", 30):
-            raise SummaryError("总结超过模型调用预算")
         if len(parts) == 1:
             return await self.ask(origin, BRIEF, parts[0])
         answers = [await self.ask(origin, PART, part) for part in parts]
@@ -113,3 +129,81 @@ class Summaries:
                 return merged[0]
             answers = merged
         raise SummaryError("分段摘要过多，无法在限定轮数内合并")
+
+    def _summary_sessions(self):
+        cfg = self.config
+        if cfg.get("enabled") and cfg.get("scheduled"):
+            return cfg.get("sessions", [])
+        return []
+
+    def _summary_jobs(self, now, outbox):
+        cfg = self.config
+        start = now.replace(
+            hour=cfg.get("hour", 0),
+            minute=cfg.get("minute", 0),
+            second=0,
+            microsecond=0,
+        )
+        if start > now:
+            start -= timedelta(days=1)
+        day = start.date() - timedelta(days=1)
+        for origin in self._summary_sessions():
+            if not outbox.allowed(origin):
+                continue
+            key = f"summary:{day}:{origin}"
+            retry = self.store.get(key + ":retry")
+            if retry is None and (now.date(), now.hour) != (start.date(), start.hour):
+                continue
+            if self.store.get(key + ":done") or self.store.get("accepted:" + key):
+                continue
+            yield start, day, origin, key, retry
+
+    def failures(self, now, outbox):
+        """Count unresolved generation failures before the next scheduled run."""
+        return sum(retry is not None for *_, retry in self._summary_jobs(now, outbox))
+
+    async def tick(self, now, outbox, log):
+        cfg = self.config
+        limit = cfg.get("max_retries", 3)
+        for start, day, origin, key, retry in self._summary_jobs(now, outbox):
+            if retry is not None and (not retry or now.timestamp() < retry):
+                continue
+            if origin not in self._summary_sessions() or origin in self.busy:
+                continue
+            try:
+                attempt = self.store.get(key + ":attempts", 0) + 1
+            except (TypeError, ValueError) as exc:
+                log(f"Invalid summary counter: {type(exc).__name__}")
+                continue
+            if attempt > limit:
+                continue
+            self.store.set(key + ":attempts", attempt)
+            try:
+                text = await self.generate(origin, day)
+                if origin not in self._summary_sessions() or not outbox.allowed(origin):
+                    continue
+                if text:
+                    outbox.enqueue(key, origin, text, updates={key + ":done": True})
+                else:
+                    self.store.set(key + ":done", True)
+                if retry is not None:
+                    self.store.delete(key + ":retry")
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                deadline = start + timedelta(days=1)
+                # Retry once promptly, then spread the budget over the remaining day.
+                due = (
+                    now
+                    if attempt == 1
+                    else now + (deadline - now) / (limit - attempt + 1)
+                )
+                pending = attempt < limit
+                self.store.set(key + ":retry", due.timestamp() if pending else 0)
+                action = (
+                    f"retry at {due:%Y-%m-%d %H:%M}" if pending else "no retries left"
+                )
+                log(
+                    f"Summary for {day} failed ({attempt}/{limit}) "
+                    f"with {type(exc).__name__}, {action}"
+                )

@@ -4,17 +4,23 @@ import asyncio
 import hashlib
 import io
 import json
+import os
 import re
+import threading
 import time
+from collections import OrderedDict
 from dataclasses import dataclass
+from itertools import islice
+from math import isclose
 from urllib.parse import urlsplit
 
 import aiohttp
 import emoji
 from PIL import Image, ImageChops, ImageDraw, ImageOps
 
-from .card_assets import CardAssets, CardFont, units
+from .card_assets import CardAssets, CardFont, save_png, units
 from .octicons import draw_icon
+from .shared_io import SharedTasks, finish_write, read_limited
 
 MERGE_COMMIT = re.compile(
     r"^Merge pull request #(?P<number>\d+) from \S+[ \t]*(?:\n[ \t]*\n(?P<title>[^\n]+))?"
@@ -31,15 +37,6 @@ LANGUAGE_COLORS = {
     "C++": "#f34b7d",
     "C": "#555555",
 }
-
-
-async def read_limited(response, limit):
-    content = bytearray()
-    async for chunk in response.content.iter_chunked(65536):
-        content.extend(chunk)
-        if len(content) > limit:
-            raise ValueError("GitHub presentation response too large")
-    return bytes(content)
 
 
 def should_broadcast(kind, body):
@@ -221,8 +218,12 @@ class GitHubPresentation:
     def __init__(self, http, config, directory, log, short_link_timeout=6.0):
         self.http, self.config, self.directory, self.log = http, config, directory, log
         self.short_link_timeout = short_link_timeout
-        self.cache = {}
-        self.lock = asyncio.Lock()
+        self.cache = OrderedDict()
+        self._links = SharedTasks()
+        self._link_slots = asyncio.Semaphore(4)
+        self._cards = SharedTasks()
+        self._card_slots = asyncio.Semaphore(2)
+        self._cache_lock = threading.Lock()
         self.assets = CardAssets(http, directory.parent / "github-assets", log)
 
     async def _request_short_link(self, cfg, url, headers):
@@ -242,7 +243,9 @@ class GitHubPresentation:
                     )
                 if not 200 <= response.status < 300:
                     raise ValueError(f"Short-link request rejected ({response.status})")
-                raw = await read_limited(response, 65536)
+                raw = await read_limited(
+                    response, 65536, "GitHub presentation response too large"
+                )
         link = json.loads(raw).get("url")
         if (
             not isinstance(link, str)
@@ -256,23 +259,27 @@ class GitHubPresentation:
         cfg = self.config.get("short_link", {})
         if not url or not cfg.get("enabled"):
             return url
-        async with self.lock:
-            if url in self.cache:
-                return self.cache[url]
-            headers = {"Authorization": "Bearer " + cfg.get("token", "")}
-            if cfg.get("access_client_id"):
-                headers.update(
-                    {
-                        "CF-Access-Client-Id": cfg["access_client_id"],
-                        "CF-Access-Client-Secret": cfg.get("access_client_secret", ""),
-                    }
-                )
+        if url in self.cache:
+            self.cache.move_to_end(url)
+            return self.cache[url]
+        return await self._links.run(url, self._shorten, url, cfg)
+
+    async def _shorten(self, url, cfg):
+        headers = {"Authorization": "Bearer " + cfg.get("token", "")}
+        if cfg.get("access_client_id"):
+            headers.update(
+                {
+                    "CF-Access-Client-Id": cfg["access_client_id"],
+                    "CF-Access-Client-Secret": cfg.get("access_client_secret", ""),
+                }
+            )
+        async with self._link_slots:
             for attempt in range(2):
                 try:
                     link = await self._request_short_link(cfg, url, headers)
-                    if len(self.cache) >= 256:
-                        self.cache.clear()
                     self.cache[url] = link
+                    if len(self.cache) > 256:
+                        self.cache.popitem(last=False)
                     return link
                 except asyncio.CancelledError:
                     raise
@@ -295,44 +302,65 @@ class GitHubPresentation:
         if not self.config.get("cards_enabled", True):
             return None
         try:
-            visible = plain_markdown(
-                "\n".join(
-                    [post.repository, post.heading or post.title, *post.lines]
-                    + [subject for _, subject in post.commits]
-                )
-            )
-            avatar, emoji_images = await asyncio.gather(
-                self.assets.avatar(post.avatar_url), self.assets.emojis(visible)
-            )
-            digest = hashlib.sha256(
-                b"card-assets-v6" + repr(post).encode() + (avatar or b"")
-            )
-            for value, data in sorted(emoji_images.items()):
-                digest.update(value.encode() + data)
-            key = digest.hexdigest()
-            path = self.directory / f"{key}.png"
-            async with self.lock:
-                if not path.exists():
-                    await asyncio.to_thread(
-                        render_card,
-                        post,
-                        path,
-                        self.config.get("font_path", ""),
-                        avatar,
-                        emoji_images,
-                    )
-            return str(path)
-        except asyncio.CancelledError:
-            raise
+            return await self._cards.run(post, self._card, post)
         except Exception as exc:
             self.log(f"GitHub card fallback: {type(exc).__name__}")
             return None
 
+    async def _card(self, post):
+        async with self._card_slots:
+            fonts, rows = await asyncio.to_thread(
+                _prepare_card, post, self.config.get("font_path", "")
+            )
+            # Fetch only the text remaining after Markdown, wrapping and clipping.
+            visible = "\n".join(
+                [
+                    post.repository,
+                    post.language,
+                    *(value for _, value in post.repo_stats),
+                    *(text for row in rows for text, _, _ in row),
+                    post.footer,
+                ]
+            )
+            async with asyncio.TaskGroup() as group:
+                avatar = group.create_task(self.assets.avatar(post.avatar_url))
+                emojis = group.create_task(self.assets.emojis(visible))
+            return await finish_write(
+                self._render_cached,
+                post,
+                fonts,
+                rows,
+                avatar.result(),
+                emojis.result(),
+            )
+
+    def _render_cached(self, post, fonts, rows, avatar, emoji_images):
+        digest = hashlib.sha256(
+            b"card-assets-v6" + repr(post).encode() + (avatar or b"")
+        )
+        for value, data in sorted(emoji_images.items()):
+            digest.update(value.encode() + data)
+        path = self.directory / f"{digest.hexdigest()}.png"
+        # A cached file may be older than the cleanup cutoff. Protect it while
+        # the caller is still waiting for the short URL before enqueueing.
+        with self._cache_lock:
+            if path.exists():
+                os.utime(path, None)
+                return str(path)
+        _draw_card(post, path, fonts, rows, avatar, emoji_images)
+        return str(path)
+
     def prune(self, referenced):
         cutoff = time.time() - 7 * 86400
         for path in self.directory.glob("*.png"):
-            if str(path) not in referenced and path.stat().st_mtime < cutoff:
-                path.unlink(missing_ok=True)
+            if str(path) in referenced:
+                continue
+            with self._cache_lock:
+                try:
+                    if path.stat().st_mtime < cutoff:
+                        path.unlink()
+                except FileNotFoundError:
+                    continue
 
 
 def plain_markdown(text):
@@ -368,37 +396,66 @@ def words(text):
         yield word
 
 
-def wrap_text(text, font, width, max_lines):
-    lines = []
+def _advance(line, length, word, font, width):
+    """Measure up to the first overflow, using CardFont's additive advances."""
+    measure = getattr(font, "width", None)
+    if measure and word not in {"\ufe0f", "\u200d"}:
+        for value in units(word):
+            length += measure(value)
+            if length > width and not isclose(length, width):
+                return length
+        if length == width or not isclose(length, width):
+            return length
+    # Keep the original measurement for exact fits (fractional emoji widths),
+    # standalone selectors/joiners, and fonts with kerning.
+    return font.getlength(line + word)
+
+
+def _wrapped_lines(text, font, width):
     for paragraph in plain_markdown(text).splitlines() or [""]:
-        line = ""
+        line, length = "", 0
         for word in words(paragraph):
-            if font.getlength(line + word) <= width:
+            total = _advance(line, length, word, font, width)
+            if total <= width:
                 line += word
+                length = total
             elif word.isspace():
-                lines.append(line)
-                line = ""
-            elif font.getlength(word) <= width:
-                lines.append(line.rstrip())
-                line = word
+                yield line
+                line, length = "", 0
+            elif (word_width := _advance("", 0, word, font, width)) <= width:
+                yield line.rstrip()
+                line, length = word, word_width
             else:
                 for value in units(word):
-                    if line and font.getlength(line + value) > width:
-                        lines.append(line)
+                    total = _advance(line, length, value, font, width)
+                    if line and total > width:
+                        yield line
                         line = ""
+                        total = font.getlength(value)
                     line += value
-        lines.append(line)
+                    length = total
+        yield line
+
+
+def wrap_text(text, font, width, max_lines):
+    lines = list(islice(_wrapped_lines(text, font, width), max_lines + 1))
     if len(lines) > max_lines:
-        lines = lines[:max_lines]
+        lines.pop()
         lines[-1] = fit(lines[-1] + "…", font, width)
     return lines
 
 
 def fit(text, font, width):
     """Truncate text with an ellipsis so it fits on one line."""
-    if font.getlength(text) <= width:
+    line, length = "", 0
+    for value in units(text):
+        length = _advance(line, length, value, font, width)
+        if length > width:
+            break
+        line += value
+    else:
         return text
-    values = list(units(text.removesuffix("…")))
+    values = list(units(line))
     while values and font.getlength("".join(values) + "…") > width:
         values.pop()
     return "".join(values).rstrip() + "…"
@@ -481,9 +538,19 @@ def draw_row(image, position, row):
         x = font.draw(image, (x, y + round((size - font.size) * 0.75)), text, color)
 
 
+def _prepare_card(post, configured_font):
+    fonts = card_fonts(configured_font)
+    return fonts, card_rows(post, fonts)
+
+
 def render_card(post, path, configured_font="", avatar=None, emoji_images=None):
-    fonts = card_fonts(configured_font, emoji_images)
-    rows = card_rows(post, fonts)
+    fonts, rows = _prepare_card(post, configured_font)
+    _draw_card(post, path, fonts, rows, avatar, emoji_images)
+
+
+def _draw_card(post, path, fonts, rows, avatar, emoji_images):
+    for font in fonts.values():
+        font.assets = emoji_images or {}
     line_heights = [round(max(f.size for _, _, f in row) * 1.3) for row in rows]
     top = 76 * SCALE
     height = min(
@@ -566,7 +633,4 @@ def render_card(post, path, configured_font="", avatar=None, emoji_images=None):
         "#a7a9b5",
     )
 
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".tmp")
-    image.save(temporary, format="PNG", optimize=True)
-    temporary.replace(path)
+    save_png(path, image)

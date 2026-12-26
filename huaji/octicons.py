@@ -34,6 +34,10 @@ def icon_mask(name, size):
 
 
 def draw_icon(image, name, color, position=(48, 46), size=40):
+    mask = icon_mask(name, size)
+    if image.mode == "RGB":
+        image.paste(color, position, mask)
+        return
     layer = Image.new("RGBA", (size, size), color)
-    layer.putalpha(icon_mask(name, size))
+    layer.putalpha(mask)
     image.paste(layer, position, layer)

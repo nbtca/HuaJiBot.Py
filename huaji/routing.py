@@ -2,6 +2,7 @@
 
 import re
 import time
+from collections import OrderedDict
 
 ALIASES = {
     "早报": "news",
@@ -50,26 +51,34 @@ def parse_command(text):
     return (command, tail) if command else None
 
 
+def expire(entries, now, window=300):
+    """Evict the oldest timestamps only. Writers move refreshed keys to the end."""
+    while entries and now - next(iter(entries.values())) >= window:
+        entries.popitem(last=False)
+
+
 class Gate:
     def __init__(self):
         self.busy = set()
-        self.last = {}
-        self.seen = {}
+        self.last = OrderedDict()
+        self.seen = OrderedDict()
 
     def enter(self, origin, sender, message_id, cooldown):
         """Return True to admit, None to drop silently, or the seconds left in cooldown."""
         now = time.monotonic()
-        self.seen = {k: v for k, v in self.seen.items() if now - v < 300}
-        self.last = {k: v for k, v in self.last.items() if now - v < max(300, cooldown)}
+        expire(self.seen, now)
+        expire(self.last, now, max(300, cooldown))
         key = (origin, message_id)
         if message_id and key in self.seen or origin in self.busy:
             return None
         if message_id:
             self.seen[key] = now
-        waited = now - self.last.get((origin, sender), -1e10)
+        user = (origin, sender)
+        waited = now - self.last.get(user, -1e10)
         if waited < cooldown:
             return cooldown - waited
-        self.last[(origin, sender)] = now
+        self.last[user] = now
+        self.last.move_to_end(user)
         self.busy.add(origin)
         return True
 

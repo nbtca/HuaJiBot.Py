@@ -29,8 +29,12 @@ AstrBot 只从插件根目录加载 `main.py`、`metadata.yaml`、`_conf_schema.
 
 | 路径 | 内容 |
 |---|---|
-| `main.py` | AstrBot 入口：命令分发、插件 Web API、AI 工具注册 |
-| `huaji/runtime.py`、`huaji/state.py` | 后台任务、定时调度、SQLite 持久化队列 |
+| `main.py`、`huaji/commands.py`、`huaji/ai_port.py` | AstrBot 入口、命令分发和被提及时的回复检查 |
+| `huaji/runtime.py`、`huaji/scheduler.py` | 运行时、任务启停和独立调度 |
+| `huaji/outbox.py`、`huaji/state.py` | 投递、重试、SQLite 队列和群聊记录 |
+| `huaji/health.py`、`huaji/webhooks.py` | QQ 健康探针、本机推送和 GitHub Webhook |
+| `huaji/minecraft.py`、`huaji/shared_io.py` | 游戏事件与回执、并发请求合并和响应读取限制 |
+| `huaji/news.py`、`huaji/news_selection.py`、`huaji/news_card.py` | 橘鸦早报、内容选择与卡片 |
 | `huaji/routing.py` | 命令词匹配与冷却 |
 | `huaji/services.py`、`huaji/business.py` | 日历、工单、Minecraft 查询和提醒逻辑 |
 | `huaji/github_bridge.py`、`huaji/card_assets.py`、`huaji/octicons.py` | GitHub 事件筛选、卡片绘制、头像和 emoji 资源 |
