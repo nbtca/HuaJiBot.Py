@@ -246,7 +246,7 @@ async def test_reset_uses_latest_tibo_post_and_groups_events(commands):
         author="thsottiaux",
         id="2136595292728484104",
         publishedAt="2026-12-25T22:49:48Z",
-        fullText="第二次重置预告",
+        fullText="第二次重置预告 https://x.com/thsottiaux/status/2136595292728484104",
     )
     event = dict(type="direct_reset", posts=[post], title="到账未核实")
     events = [
@@ -282,15 +282,16 @@ async def test_reset_uses_latest_tibo_post_and_groups_events(commands):
     assert result.count("第二次重置预告") == 1
     assert "到账未核实" in result and "12月27日 08:00 前" in result
     assert "2026-12-26 06:49" in result
-    assert "https://x.com/thsottiaux/status/2136595292728484104" in result
+    assert "https://" not in result and "原帖" not in result
 
     backup = dict(
         source={"author": post["author"]},
         id=post["id"],
         announced_at=post["publishedAt"],
-        text="Reset landed",
+        text="Reset landed https://t.co/example",
     )
     fetch.side_effect = [TimeoutError(), json.dumps({"data": [backup]})]
     result = await commands.dispatch("reset", "", GROUP, "user")
     fetch.assert_awaited_with(CODEX_RESETS, ttl=60)
-    assert "Reset landed" in result and "codex-resets.com" in result
+    assert "Reset landed" in result and "Codex Resets" in result
+    assert "https://" not in result

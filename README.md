@@ -30,7 +30,7 @@ HuaJiBot.Py 把 [HuaJiBot.NET](https://github.com/nbtca/HuaJiBot.NET) 的业务�
 | `总结 [今天/昨天/前天]` | 群聊摘要，需要先开启消息记录 |
 | `公告 内容` | 管理员在当前群发文本公告 |
 | `问 问题` | 用 AstrBot 当前模型回答单轮问题 |
-| `/reset` | 查询 [AIHOT](https://aihot.news/api/v1/codex-resets) 最近收录的 Tibo（@thsottiaux）Codex 额度重置公告，附北京时间和 X 原帖。主源不可用时改查 [Codex Resets](https://codex-resets.com/api/v1/resets) 英文原文。共享缓存 60 秒，收录可能延迟，预告不代表个人额度已到账。 |
+| `/reset` | 查询 [AIHOT](https://aihot.news/api/v1/codex-resets) 最近收录的 Tibo（@thsottiaux）Codex 额度重置公告，显示北京时间和来源名称，不含原帖链接。主源不可用时改查 [Codex Resets](https://codex-resets.com/api/v1/resets) 英文原文。共享缓存 60 秒，收录可能延迟，预告不代表个人额度已到账。 |
 | `早报` 或 `资讯 早报` | 查看最新一期橘鸦 AI 早报 |
 | `状态` | 插件版本、构建提交号和通知队列状态 |
 | `帮助` | 命令列表 |
@@ -48,6 +48,30 @@ HuaJiBot.Py 把 [HuaJiBot.NET](https://github.com/nbtca/HuaJiBot.NET) 的业务�
 通知先写入 SQLite 持久队列再发送，失败退避重试，重启后继续投递，细节见[可靠性与状态](docs/reliability.md)。插件还在 AstrBot 侧栏提供“推送规则”页面，可视化编辑各类推送的目标群和过滤规则。
 
 使用 `/早报` 查看橘鸦 Juya 最新一期，当日内容更新后自动播报至已配置群，每群每天一次。详见[橘鸦早报配置](docs/news.md)。
+
+## QQ 群聊快捷指令面板
+
+插件处理消息，QQ 单独维护输入框里的指令菜单。推送到 main 后，CI 会测试、部署并校验 QQ 网关版本，菜单需要另行更新。nbtca-claw 使用指定群聊面板（group / specific），在开放平台网页编辑全局面板不会同步到这里。
+
+1. 在插件中补齐路由、帮助、处理逻辑、打包清单和测试。部署后先验证手动输入命令能返回预期内容。
+2. 从仓库根目录用 PowerShell 预览。脚本在生产 AstrBot 容器内使用已有机器人凭据，读取本机备份中的 panel-id。指令名不带斜杠。以下以已添加的 /reset 为例。
+
+~~~powershell
+$OutputEncoding = [Text.UTF8Encoding]::new($false)
+$remote = 'export PATH=/opt/homebrew/bin:/usr/local/bin:$PATH; docker exec -i huajibot-py python - reset "查看 Codex 额度重置公告"'
+Get-Content -Raw -Encoding utf8 tools/qq_panel.py | ssh macmini $remote
+~~~
+
+3. 核对当前版本、群数量、指令顺序和待追加内容。若显示 Already configured，无需写入。仅在确认缺失时，用预览返回的版本号执行下一步。
+
+~~~powershell
+$version = Read-Host '输入刚核对的面板版本号'
+Get-Content -Raw -Encoding utf8 tools/qq_panel.py | ssh macmini "$remote --apply-version $version"
+~~~
+
+脚本检查指定群与 allowed_sessions 中的群一致，将完整旧面板保存到容器内 data/huaji-backups/qq-panel-时间戳/before.json，再次读取确认未变后，调用 [QQ 修改指令面板 API](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_panels_panel_id.put.html) 仅更新 panel 字段，保留原指令顺序并追加新项。默认 panel-id 文件为 data/huaji-backups/qq-slash-20261202-000258/panel-id，可用 --panel-file 指定其他已核实的文件。勿提交凭据、面板备份或群标识。
+
+4. 确认回读显示 Verified，原指令和群范围不变。若中途超时，先重新预览再决定是否重试。最后重新打开目标 QQ 群，@ 机器人检查菜单并点选新指令，核对实际回复。面板更新无需重启机器人。
 
 ## 快速开始
 

@@ -10,7 +10,7 @@ from .services import TZ
 
 AIHOT = "https://aihot.news/api/v1/codex-resets"
 CODEX_RESETS = "https://codex-resets.com/api/v1/resets"
-PROFILE = "https://x.com/thsottiaux"
+URL = re.compile(r"https?://[^\s，。！？）]+", re.IGNORECASE)
 
 
 def _posts(feed, data):
@@ -37,7 +37,10 @@ def parse_reset(feed, data):
     for timestamp, post_id, body, event in _posts(feed, data):
         if not re.fullmatch(r"[0-9]{18,20}", str(post_id)):
             continue
-        if not isinstance(body, str) or not body.strip():
+        if not isinstance(body, str):
+            continue
+        body = URL.sub("", body).strip()
+        if not body:
             continue
         try:
             published = datetime.fromisoformat(timestamp)
@@ -47,24 +50,24 @@ def parse_reset(feed, data):
             continue
         # One post may report progress and announce another reset.
         key = (published.astimezone(TZ), str(post_id))
-        lines = records.setdefault(key, [body.strip()[:800]])
+        lines = records.setdefault(key, [body[:800]])
         if event.get("title"):
             detail = event["title"]
             schedule = (event.get("schedule") or {}).get("label")
             if schedule and event.get("status") == "announced":
                 detail += f"（{schedule}）"
-            if detail not in lines:
+            detail = URL.sub("", detail).strip()
+            if detail and detail not in lines:
                 lines.append(detail)
     if not records:
         return None
     published, post_id = max(records)
     lines = records[published, post_id]
-    source = "AIHOT（中文整理）" if feed == AIHOT else "https://codex-resets.com"
+    source = "AIHOT（中文整理）" if feed == AIHOT else "Codex Resets"
     return "\n".join(
         [
             f"【Codex 额度重置】Tibo · {published:%Y-%m-%d %H:%M}（北京时间）",
             *lines[:4],
-            f"原帖：{PROFILE}/status/{post_id}",
             f"来源：{source}，收录可能延迟，个人额度以实际显示为准。",
         ]
     )
@@ -79,4 +82,4 @@ async def latest_reset(services):
             continue
         if result:
             return result
-    return f"暂时无法获取 Codex 重置公告，请稍后重试或查看 Tibo 主页：{PROFILE}"
+    return "暂时无法获取 Codex 重置公告，请稍后重试。"
