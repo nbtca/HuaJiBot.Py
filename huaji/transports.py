@@ -54,11 +54,27 @@ def minecraft_message(value):
     return None
 
 
+def _minecraft_count(data):
+    if not isinstance(data, dict) or not isinstance(data.get("clients"), list):
+        return 0
+    count = 0
+    for client in data["clients"]:
+        headers = client.get("headers") if isinstance(client, dict) else None
+        kind = headers.get("client-type") if isinstance(headers, dict) else None
+        if kind == ["minecraft"]:
+            count += 1
+        elif kind != ["IM"]:
+            return 0
+    return count
+
+
 class MQClient:
     def __init__(self, http, config, receive, log):
         self.http, self.config, self.receive, self.log = http, config, receive, log
         self.socket = None
         self.pending = {}
+        self.server_count = 0
+        self.roster_revision = 0
 
     async def run(self):
         delay = 1
@@ -88,11 +104,13 @@ class MQClient:
                             value = json.loads(msg.data)
                             if not isinstance(value, dict):
                                 raise ValueError("Invalid MQ packet")
-                            if value.get("type") == "get_player_list_response":
-                                key = value.get("data", {}).get("request_id")
-                                if key in self.pending:
-                                    if len(self.pending[key]) < 100:
-                                        self.pending[key].append(value)
+                            if value.get("type") == "active_clients_change":
+                                self.roster_revision += 1
+                                self.server_count = _minecraft_count(value.get("data"))
+                            elif value.get("type") == "get_player_list_response":
+                                key = value["data"]["request_id"]
+                                if collect := self.pending.get(key):
+                                    collect(value)
                             else:
                                 await self.receive(value)
                         except (ValueError, TypeError, KeyError) as exc:
@@ -103,6 +121,7 @@ class MQClient:
                 self.log(f"MQ reconnect: {type(exc).__name__}")
             finally:
                 self.socket = None
+                self.server_count = 0
             await asyncio.sleep(delay)
             delay = min(60, delay * 2)
 
@@ -113,11 +132,36 @@ class MQClient:
 
     async def query(self, timeout=10):
         key = uuid.uuid4().hex
-        self.pending[key] = []
+        revision = self.roster_revision
+        replies = []
+        sources = set()
+        complete = asyncio.Event()
+
+        def collect(value):
+            if len(replies) >= 100:
+                return
+            source = value.get("source", {})
+            if not isinstance(source, dict):
+                raise ValueError("Invalid Minecraft response source")
+            replies.append(value)
+            if not self.server_count or revision != self.roster_revision:
+                return
+            name = source.get("display_name")
+            if (
+                isinstance(name, str)
+                and name
+                and isinstance(value["data"].get("players"), list)
+            ):
+                sources.add(name)
+            if len(sources) == self.server_count:
+                complete.set()
+
+        self.pending[key] = collect
         try:
             await self.send(packet("get_player_list_request", {"request_id": key}))
-            await asyncio.sleep(timeout)
-            return self.pending[key]
+            with suppress(TimeoutError):
+                await asyncio.wait_for(complete.wait(), timeout)
+            return replies
         finally:
             self.pending.pop(key, None)
 
