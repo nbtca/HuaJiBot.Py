@@ -630,35 +630,75 @@ class Runtime:
                 )
             self.store.set(f"repair-day:{now.date()}:{origin}", True)
 
-    async def summary_tick(self, now):
+    def _summary_sessions(self):
         cfg = self.config.get("summary", {})
-        if (
-            not cfg.get("enabled")
-            or not cfg.get("scheduled")
-            or now.hour != cfg.get("hour", 0)
-            or now.minute < cfg.get("minute", 0)
-        ):
-            return
-        day = now.date() - timedelta(days=1)
-        for origin in cfg.get("sessions", []):
-            if not self.allowed(origin):
+        if cfg.get("enabled") and cfg.get("scheduled"):
+            return cfg.get("sessions", [])
+        return []
+
+    def _summary_jobs(self, now):
+        cfg = self.config.get("summary", {})
+        start = now.replace(
+            hour=cfg.get("hour", 0),
+            minute=cfg.get("minute", 0),
+            second=0,
+            microsecond=0,
+        )
+        if start > now:
+            start -= timedelta(days=1)
+        day = start.date() - timedelta(days=1)
+        allowed = set(self.config.get("allowed_sessions", []))
+        for origin in self._summary_sessions():
+            if origin not in allowed:
                 continue
             key = f"summary:{day}:{origin}"
-            if self.store.get(key + ":done"):
+            retry = self.store.get(key + ":retry")
+            if retry is None and (now.date(), now.hour) != (start.date(), start.hour):
                 continue
-            attempts = self.store.get(key + ":attempts", 0)
-            if attempts >= cfg.get("max_retries", 3):
+            if self.store.get(key + ":done") or self.store.get("accepted:" + key):
                 continue
-            self.store.set(key + ":attempts", attempts + 1)
+            yield start, day, origin, key, retry
+
+    def summary_failures(self, now):
+        """Count unresolved generation failures before the next scheduled run."""
+        return sum(retry is not None for *_, retry in self._summary_jobs(now))
+
+    async def summary_tick(self, now):
+        cfg = self.config.get("summary", {})
+        limit = cfg.get("max_retries", 3)
+        for start, day, origin, key, retry in self._summary_jobs(now):
+            if retry is not None and (not retry or now.timestamp() < retry):
+                continue
+            attempt = self.store.get(key + ":attempts", 0) + 1
+            if attempt > limit:
+                continue
+            self.store.set(key + ":attempts", attempt)
             try:
                 text = await self.summary.generate(origin, day)
-                if text:
+                if text and origin in self._summary_sessions():
                     self.enqueue(key, origin, text)
                 self.store.set(key + ":done", True)
+                if retry is not None:
+                    self.store.delete(key + ":retry")
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                self.log(f"Summary attempt failed: {type(exc).__name__}")
+                deadline = start + timedelta(days=1)
+                # Retry once promptly, then spread the budget over the remaining day.
+                due = (
+                    now
+                    if attempt == 1
+                    else now + (deadline - now) / (limit - attempt + 1)
+                )
+                pending = attempt < limit
+                self.store.set(key + ":retry", due.timestamp() if pending else 0)
+                action = (
+                    f"retry at {due:%Y-%m-%d %H:%M}" if pending else "no retries left"
+                )
+                self.log(
+                    f"Summary for {day} failed ({attempt}/{limit}) "
+                    f"with {type(exc).__name__}, {action}"
+                )
 
     async def start_http(self):
         cfg = self.config.get("push_api", {})
