@@ -1,5 +1,6 @@
 """Command and gate contracts without an AstrBot installation."""
 
+import json
 import re
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -219,3 +220,77 @@ async def test_observer_deduplicates_across_subscription_changes_and_expires_ids
     bridge.send.assert_awaited_once()
     assert bot.store.history(GROUP, 0, 1) == [(0, "name", "text")]
     assert bot.health.last_inbound == 300
+
+
+@pytest.mark.asyncio
+async def test_tibo_reset(commands):
+    assert routing.parse_command("/reset") == ("reset", "")
+    assert routing.parse_command("/resetting") is None
+    fetch = commands.services.fetch = AsyncMock()
+    dispatch = commands.dispatch
+    assert "未授权" in await dispatch("reset", "", "other", "user")
+    assert "用法" in await dispatch("reset", "x", GROUP, "user")
+    fetch.assert_not_awaited()
+    fetch.return_value = b"unavailable"
+    assert "暂时无法获取" in await dispatch("reset", "", GROUP, "user")
+    fetch.side_effect = TimeoutError
+    assert "暂时无法获取" in await dispatch("reset", "", GROUP, "user")
+    commands.generate.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_reset_uses_latest_tibo_post_and_groups_events(commands):
+    from huaji_port.huaji.codex_reset import AIHOT, CODEX_RESETS
+
+    post = dict(
+        author="thsottiaux",
+        id="2136595292728484104",
+        publishedAt="2026-12-25T22:49:48Z",
+        fullText="第二次重置预告",
+    )
+    event = dict(type="direct_reset", posts=[post], title="到账未核实")
+    events = [
+        dict(
+            event,
+            posts=[
+                dict(
+                    post,
+                    author="other",
+                    publishedAt="2026-12-27T00:00:00Z",
+                    fullText="其他",
+                )
+            ],
+        ),
+        event,
+        dict(
+            event,
+            title="重置预告",
+            status="announced",
+            schedule={"label": "北京时间预计 12月27日 08:00 前"},
+        ),
+        dict(
+            event,
+            posts=[dict(post, publishedAt="2026-12-24T00:00:00Z", fullText="旧消息")],
+        ),
+    ]
+    fetch = commands.services.fetch = AsyncMock(
+        return_value=json.dumps({"events": events})
+    )
+    result = await commands.dispatch("reset", "", GROUP, "user")
+    fetch.assert_awaited_once_with(AIHOT, ttl=60)
+    assert "其他" not in result and "旧消息" not in result
+    assert result.count("第二次重置预告") == 1
+    assert "到账未核实" in result and "12月27日 08:00 前" in result
+    assert "2026-12-26 06:49" in result
+    assert "https://x.com/thsottiaux/status/2136595292728484104" in result
+
+    backup = dict(
+        source={"author": post["author"]},
+        id=post["id"],
+        announced_at=post["publishedAt"],
+        text="Reset landed",
+    )
+    fetch.side_effect = [TimeoutError(), json.dumps({"data": [backup]})]
+    result = await commands.dispatch("reset", "", GROUP, "user")
+    fetch.assert_awaited_with(CODEX_RESETS, ttl=60)
+    assert "Reset landed" in result and "codex-resets.com" in result

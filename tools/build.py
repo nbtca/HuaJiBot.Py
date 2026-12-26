@@ -14,6 +14,7 @@ FILES = [
     "main.py",
     "huaji/ai_port.py",
     "huaji/commands.py",
+    "huaji/codex_reset.py",
     "huaji/minecraft.py",
     "huaji/outbox.py",
     "huaji/scheduler.py",

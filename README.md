@@ -30,6 +30,7 @@ HuaJiBot.Py 把 [HuaJiBot.NET](https://github.com/nbtca/HuaJiBot.NET) 的业务�
 | `总结 [今天/昨天/前天]` | 群聊摘要，需要先开启消息记录 |
 | `公告 内容` | 管理员在当前群发文本公告 |
 | `问 问题` | 用 AstrBot 当前模型回答单轮问题 |
+| `/reset` | 查询 [AIHOT](https://aihot.news/api/v1/codex-resets) 最近收录的 Tibo（@thsottiaux）Codex 额度重置公告，附北京时间和 X 原帖。主源不可用时改查 [Codex Resets](https://codex-resets.com/api/v1/resets) 英文原文。共享缓存 60 秒，收录可能延迟，预告不代表个人额度已到账。 |
 | `早报` 或 `资讯 早报` | 查看最新一期橘鸦 AI 早报 |
 | `状态` | 插件版本、构建提交号和通知队列状态 |
 | `帮助` | 命令列表 |

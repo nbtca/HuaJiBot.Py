@@ -5,6 +5,7 @@ import time
 from collections import OrderedDict
 
 ALIASES = {
+    "reset": "reset",
     "早报": "news",
     "资讯": "news",
     "事件": "events",
