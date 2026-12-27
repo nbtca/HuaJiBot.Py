@@ -3,6 +3,8 @@ import math
 from copy import deepcopy
 from urllib.parse import urlsplit
 
+SATURDAY_V3 = "https://api.nbtca.space/v3"
+
 DEFAULT_EXTENSIONS = {
     "news": {"enabled": True, "sessions": [], "llm_rank": True},
     "calendar_reminders": [],
@@ -97,6 +99,9 @@ def _merge_extensions(result, overrides):
 
 def normalize(raw):
     result = dict(raw)
+    # AstrBot persists old defaults. Preserve deliberately configured gateways.
+    if result.get("tickets_url", "").rstrip("/") in ("", "https://api.nbtca.space"):
+        result["tickets_url"] = SATURDAY_V3
     extra = json.loads(raw.get("extensions_json", "{}") or "{}")
     if not isinstance(extra, dict):
         raise ValueError("extensions_json 必须是 JSON 对象")

@@ -45,6 +45,8 @@ HuaJiBot.Py 把 [HuaJiBot.NET](https://github.com/nbtca/HuaJiBot.NET) 的业务�
 - Minecraft 群聊与游戏内聊天双向转发，见 [Minecraft 消息桥](docs/minecraft.md)
 - 定时群聊日报，以及带鉴权的 HTTP 推送接口
 
+维修工单默认使用 Saturday V3（`https://api.nbtca.space/v3`）。旧配置中的 `https://api.nbtca.space` 会自动切换到 V3，自定义地址保持不变。工单卡片和超期提醒只显示接单人的公开昵称。昵称为空时显示“未设置昵称”，未接单或接单人不可见时留空。群消息不会用学号、用户 ID 或邮箱代替昵称。
+
 通知先写入 SQLite 持久队列再发送，失败退避重试，重启后继续投递，细节见[可靠性与状态](docs/reliability.md)。插件还在 AstrBot 侧栏提供“推送规则”页面，可视化编辑各类推送的目标群和过滤规则。
 
 使用 `/早报` 查看橘鸦 Juya 最新一期，当日内容更新后自动播报至已配置群，每群每天一次。详见[橘鸦早报配置](docs/news.md)。

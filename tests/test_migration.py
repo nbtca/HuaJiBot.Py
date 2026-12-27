@@ -709,7 +709,7 @@ def ticket(event_id, status, model, problem, member, idle):
         "status": status,
         "model": model,
         "problem": problem,
-        "member": {"alias": member} if member else None,
+        "assignee": {"alias": member} if member else None,
         "last_activity": NOW - idle,
     }
 
@@ -758,7 +758,7 @@ def test_repair_event_shows_member_time_and_ticket_link():
         "去处理：https://nbtca.space/repair/admin?eventid=900001"
     )
     assert repair_event({"event_id": 7, "action": "close", "member_id": "m1"}) == (
-        "【维修 #7】审核通过，已结单\nm1\n"
+        "【维修 #7】审核通过，已结单\n"
         "去处理：https://nbtca.space/repair/admin?eventid=7"
     )
 
@@ -784,6 +784,8 @@ async def saturday(url, ttl):
 async def test_ticket_command_lists_all_tickets_only_in_reminder_sessions(tmp_path):
     runtime = ticket_runtime(tmp_path, saturday)
     reply = await runtime.ticket_reply(ORIGIN)
+    calls = runtime.services.fetch.await_args_list
+    assert calls[-1].args[0] == "https://api.nbtca.space/v3/events/3"
     assert reply.startswith("【维修工单】进行中 1 张\n待接单：\n  #3 ")
     assert await runtime.ticket_reply("test:GroupMessage:other") == ""
     runtime.store.close()
@@ -855,7 +857,7 @@ async def test_ticket_card_fetches_each_member_avatar_once(tmp_path):
     runtime.github_presentation.assets.avatar = AsyncMock(return_value=None)
     member = {"alias": "李", "avatar": url}
     tickets = [
-        {"eventId": i, "status": "open", "member": member, "last_activity": NOW}
+        {"eventId": i, "status": "open", "assignee": member, "last_activity": NOW}
         for i in (1, 2)
     ]
     assert await runtime.ticket_card("2 张进行中", tickets, NOW)
@@ -883,11 +885,8 @@ def test_ticket_card_shows_member_avatar_or_initial(tmp_path):
     from huaji_port.huaji.business import member_name
     from huaji_port.huaji.ticket_card import render_tickets
 
-    assert member_name({"member": {"alias": " 李 ", "memberId": "1"}}) == "李"
-    assert member_name({"member": {"alias": "", "memberId": "3230515066"}}) == (
-        "3230515066"
-    )
-    assert member_name({"member": None}) == ""
+    assert member_name({"assignee": {"alias": " 李 "}}) == "李"
+    assert member_name({"assignee": None}) == ""
     raw = BytesIO()
     Image.new("RGB", (96, 96), "#0000ff").save(raw, format="PNG")
     url = "https://avatars.githubusercontent.com/u/1?v=4"
@@ -898,7 +897,7 @@ def test_ticket_card_shows_member_avatar_or_initial(tmp_path):
             "status": "accepted",
             "model": "acer",
             "problem": "清灰",
-            "member": member,
+            "assignee": member,
             "last_activity": NOW,
         }
 
@@ -912,7 +911,7 @@ def test_ticket_card_shows_member_avatar_or_initial(tmp_path):
     )
     with Image.open(path) as image:
         assert (0, 0, 255) in {c for _, c in image.getcolors(1_000_000)}
-    render_tickets(path, "1 张进行中", [ticket(1, {"memberId": "42"})], NOW)
+    render_tickets(path, "1 张进行中", [ticket(1, {"userId": "42"})], NOW)
     with Image.open(path) as image:
         assert (0x30, 0x36, 0x3D) in {c for _, c in image.getcolors(1_000_000)}
 
@@ -947,3 +946,35 @@ def test_ticket_card_groups_stages_and_marks_stalled_ages_red(tmp_path):
         colors = {c for _, c in image.convert("RGB").getcolors(1_000_000)}
         assert image.height < 1300
     assert rgb(STAGE_COLORS["committed"]) in colors
+
+
+@pytest.mark.parametrize("base", ["https://api.nbtca.space", "https://api.nbtca.space/"])
+def test_saturday_migrates_saved_default_only(base):
+    default = "https://api.nbtca.space/v3"
+    assert normalize({})["tickets_url"] == default
+    assert normalize({"tickets_url": base})["tickets_url"] == default
+    custom = "https://example.invalid/v2"
+    assert normalize({"tickets_url": custom})["tickets_url"] == custom
+
+
+@pytest.mark.parametrize("key", ["assignee", "member"])
+def test_ticket_fallback_keeps_identifiers_out_of_qq(key):
+    from huaji_port.huaji.business import member_name
+
+    item = {
+        "eventId": 42,
+        "status": "accepted",
+        "last_activity": NOW,
+        key: {
+            "alias": "  ",
+            "memberId": "1234567890",
+            "userId": "private-id",
+            "email": "private@example.invalid",
+        },
+    }
+    assert member_name(item) == "未设置昵称"
+    text = ticket_digest("工单", [item], NOW)
+    assert "未设置昵称" in text
+    assert "1234567890" not in text
+    assert "private" not in text
+    assert member_name({**item, "assignee": None}) == ""

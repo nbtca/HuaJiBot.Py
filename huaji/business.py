@@ -33,10 +33,16 @@ def ticket_url(event_id):
     return f"{PORTAL_URL}?eventid={event_id}"
 
 
+def ticket_assignee(ticket):
+    """Respect a hidden V3 assignee even if a gateway includes legacy data."""
+    return ticket.get("assignee", ticket.get("member")) or {}
+
+
 def member_name(ticket):
-    """Return the assignee's alias, falling back to the member id, or ""."""
-    member = ticket.get("member") or {}
-    return str(member.get("alias") or member.get("memberId") or "").strip()
+    member = ticket_assignee(ticket)
+    if not member:
+        return ""
+    return str(member.get("alias") or "").strip() or "未设置昵称"
 
 
 async def active_tickets(fetch_json, base, since=None, max_pages=200, concurrency=8):
@@ -155,7 +161,7 @@ def repair_event(data):
         when = timestamp(data.get("gmt_create")).strftime("%m-%d %H:%M")
     except (ValueError, TypeError):
         when = ""
-    member = data.get("member_alias") or data.get("member_id")
+    member = data.get("member_alias")
     byline = " · ".join(bounded_text(x, 80) for x in (member, when) if x)
     if byline:
         lines.append(byline)
