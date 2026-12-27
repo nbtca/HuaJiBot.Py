@@ -948,7 +948,9 @@ def test_ticket_card_groups_stages_and_marks_stalled_ages_red(tmp_path):
     assert rgb(STAGE_COLORS["committed"]) in colors
 
 
-@pytest.mark.parametrize("base", ["https://api.nbtca.space", "https://api.nbtca.space/"])
+@pytest.mark.parametrize(
+    "base", ["https://api.nbtca.space", "https://api.nbtca.space/"]
+)
 def test_saturday_migrates_saved_default_only(base):
     default = "https://api.nbtca.space/v3"
     assert normalize({})["tickets_url"] == default
