@@ -5,7 +5,7 @@
   "calendar_enabled": true,
   "calendar_url": "https://ical.nbtca.space/events.ics",
   "tickets_enabled": false,
-  "tickets_url": "https://api.nbtca.space",
+  "tickets_url": "https://api.nbtca.space/v3",
   "minecraft_enabled": false,
   "minecraft_address": "",
   "ai_auto_reply_enabled": false,

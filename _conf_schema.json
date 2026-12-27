@@ -34,7 +34,7 @@
   "tickets_url": {
     "type": "string",
     "description": "Saturday 工单 API 根地址",
-    "default": "https://api.nbtca.space"
+    "default": "https://api.nbtca.space/v3"
   },
   "minecraft_enabled": {
     "type": "bool",

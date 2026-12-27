@@ -2,7 +2,7 @@
 
 from PIL import Image, ImageDraw
 
-from .business import STAGES, member_name, stalled
+from .business import STAGES, member_name, stalled, ticket_assignee
 from .card_assets import units
 from .github_bridge import (
     FAINT,
@@ -109,7 +109,7 @@ def render_tickets(
             if member := member_name(ticket):
                 name = fit(member, body, NAME_WIDTH)
                 face_y = y + (body.size - AVATAR) // 2 + 2 * SCALE
-                url = (ticket.get("member") or {}).get("avatar") or ""
+                url = ticket_assignee(ticket).get("avatar") or ""
                 if not paste_avatar(image, avatars.get(url), (face_x, face_y), AVATAR):
                     draw.ellipse(
                         (face_x, face_y, face_x + AVATAR, face_y + AVATAR),

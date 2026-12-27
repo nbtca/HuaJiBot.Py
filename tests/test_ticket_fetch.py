@@ -49,8 +49,8 @@ async def test_details_overlap_once_per_id_and_keep_listing_order(concurrency):
         return {
             **listing(event_id),
             "status": "closed" if event_id == 7 else "accepted",
-            "member": {
-                "memberId": "alice",
+            "assignee": {
+                "alias": "alice",
                 "avatar": "https://example.invalid/avatar.png",
             },
         }
@@ -60,7 +60,7 @@ async def test_details_overlap_once_per_id_and_keep_listing_order(concurrency):
     if concurrency > 1:
         assert completed[0] != 0
     assert member_name(tickets[0]) == "alice"
-    assert tickets[0]["member"]["avatar"] == "https://example.invalid/avatar.png"
+    assert tickets[0]["assignee"]["avatar"] == "https://example.invalid/avatar.png"
     assert calls == Counter(
         [page("open"), page("accepted"), page("committed")]
         + [f"{BASE}/{i}" for i in range(20)]

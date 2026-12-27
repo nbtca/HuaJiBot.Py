@@ -18,6 +18,7 @@ from .business import (
     github_targets,
     repair_event,
     stalled,
+    ticket_assignee,
     ticket_digest,
     timestamp,
 )
@@ -338,7 +339,7 @@ class Runtime:
 
         return await active_tickets(
             fetch_json,
-            self.config.get("tickets_url", "https://api.nbtca.space"),
+            self.config["tickets_url"],
             since,
             self.config.get("repair", {}).get("max_pages", 200),
         )
@@ -387,9 +388,7 @@ class Runtime:
         try:
             urls = list(
                 dict.fromkeys(
-                    url
-                    for t in tickets
-                    if (url := (t.get("member") or {}).get("avatar"))
+                    url for t in tickets if (url := ticket_assignee(t).get("avatar"))
                 )
             )
             assets = self.github_presentation.assets
