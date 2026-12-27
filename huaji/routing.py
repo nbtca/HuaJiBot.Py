@@ -6,6 +6,7 @@ from collections import OrderedDict
 
 ALIASES = {
     "reset": "reset",
+    "codexreset": "reset",
     "早报": "news",
     "资讯": "news",
     "事件": "events",
@@ -33,6 +34,7 @@ ALIASES = {
 }
 # A typed "@name" is plain text, not a mention. Accept it only before a slash command.
 TEXT_MENTION = r"@\S+\s+(?=/)"
+SLASH = re.compile(r"^(?:@\S+\s+)?[/／]")
 PATTERN = (
     r"^(?:"
     + TEXT_MENTION
@@ -40,6 +42,10 @@ PATTERN = (
     + "|".join(map(re.escape, ALIASES))
     + r")(?:\s|$)"
 )
+
+
+def is_slash_command(text):
+    return bool(SLASH.match(text.lstrip()))
 
 
 def parse_command(text):

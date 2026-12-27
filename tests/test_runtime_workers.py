@@ -146,7 +146,7 @@ async def test_duplicate_github_ingress_shares_render_and_shortening(tmp_path):
     bot.config["github"].update(enabled=True, groups={"default": [GROUP]})
     body = {
         "action": "opened",
-        "repository": {"full_name": "org/repo"},
+        "repository": {"full_name": "org/repo", "private": False},
         "sender": {"login": "user"},
         "issue": {
             "title": "test",

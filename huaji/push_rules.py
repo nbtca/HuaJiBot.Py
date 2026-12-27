@@ -7,6 +7,7 @@ import json
 import math
 import re
 import uuid
+from contextlib import nullcontext
 from datetime import datetime
 
 from .configuration import DEFAULT_EXTENSIONS, normalize
@@ -299,8 +300,8 @@ def build_candidate(raw_config, document, runtime=None):
                 "from_client": flag(rule["from_client"], "转发到群"),
                 "disabled_events": sorted(disabled),
             }
-            if sorted(disabled) != effective:
-                # Persist the panel edit without deleting legacy command overrides.
+            if not old or sorted(disabled) != effective:
+                # New rules must not inherit a previous session's command overrides.
                 value["events_revision"] = uuid.uuid4().hex
             updated.append(value)
         extensions["minecraft_clients"][index]["groups"] = updated
@@ -345,7 +346,8 @@ class PushRulesPanel:
             "revision": revision,
             "allowed_sessions": config.get("allowed_sessions", []),
             "status": {
-                "running": runtime is not None,
+                "running": runtime is not None
+                and not any(task.done() for task in getattr(runtime, "tasks", ())),
                 "queue": runtime.store.counts() if runtime else {},
                 "github_enabled": github["enabled"],
                 "github_configured": bool(github.get("address")),
@@ -377,16 +379,37 @@ class PushRulesPanel:
                 self.raw_config, payload["rules"], self.plugin.runtime
             )
             previous = copy.deepcopy(dict(self.raw_config))
+            current = self.plugin.config
+            before, after = current["summary"], normalized["summary"]
+            old_groups = set(before["sessions"]) if before["enabled"] else set()
+            new_groups = set(after["sessions"]) if after["enabled"] else set()
+            revoked = (old_groups if before["scheduled"] else set()) - (
+                new_groups if after["scheduled"] else set()
+            )
+            runtime = self.plugin.runtime
             try:
-                self.raw_config.clear()
-                self.raw_config.update(candidate)
-                self.raw_config.save_config()
+                with (
+                    runtime.store.revoke_summaries(revoked)
+                    if revoked and runtime
+                    else nullcontext()
+                ):
+                    self.raw_config.clear()
+                    self.raw_config.update(candidate)
+                    self.raw_config.save_config()
             except Exception:
                 self.raw_config.clear()
                 self.raw_config.update(previous)
                 raise
             # Publish synchronously, retaining references held by live services.
-            current = self.plugin.config
+            # Keep per-group epochs in memory only. Reopening a group must not
+            # authorize work that started before the intervening revocation.
+            if before["scheduled"] != after["scheduled"]:
+                before["_schedule_generation"] = (
+                    before.get("_schedule_generation", 0) + 1
+                )
+            for origin in old_groups ^ new_groups:
+                versions = before.setdefault("_consent_generation", {})
+                versions[origin] = versions.get(origin, 0) + 1
             for section in ("github", "summary"):
                 current[section].update(normalized[section])
                 normalized[section] = current[section]

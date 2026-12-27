@@ -17,20 +17,46 @@ from .huaji.commands import Commands, parse_weeks
 from .huaji.configuration import normalize
 from .huaji.push_rules import PushRulesPanel, RulesConflict
 from .huaji.qq_delivery import QQGroupDelivery
-from .huaji.routing import PATTERN, Gate, parse_command
+from .huaji.routing import PATTERN, Gate, is_slash_command, parse_command
 from .huaji.runtime import Runtime
 from .huaji.services import Services, schedule_text
 
 QQ_PLATFORMS = {"qq_official", "qq_official_webhook"}
+COMMAND_FILTERS = {"CommandFilter", "CommandGroupFilter", "RegexFilter"}
+
+
+def _has_host_command(event):
+    # AstrBot 4.29.4 populates these after filtering. Even /sid has an entry
+    # with empty parameters. Ordinary group listeners are not commands.
+    params = event.get_extra("handlers_parsed_params") or {}
+    handlers = event.get_extra("activated_handlers")
+    if handlers is None:
+        return bool(params)
+    for handler in handlers:
+        if handler.handler_module_path == __name__:
+            continue
+        if handler.handler_full_name in params:
+            return True
+        # Match AstrBot's command category without importing private SDK modules.
+        if any(type(f).__name__ in COMMAND_FILTERS for f in handler.event_filters):
+            return True
+    return False
+
+
+def _slash_text(event):
+    # AstrBot can strip a wake prefix from message_str before filters run.
+    for text in (getattr(event.message_obj, "message_str", ""), event.message_str):
+        if text and is_slash_command(text):
+            return text
+    return None
 
 
 class UnknownQQSlashCommand(filter.CustomFilter):
     def filter(self, event: AstrMessageEvent, cfg: AstrBotConfig) -> bool:
         if event.get_platform_name() not in QQ_PLATFORMS:
             return False
-        # AstrBot strips the wake prefix from event.message_str before filters run.
-        text = event.message_obj.message_str.lstrip()
-        return text.startswith("/") and parse_command(text) is None
+        text = _slash_text(event)
+        return text is not None and parse_command(text) is None
 
 
 class HuajiPlugin(Star):
@@ -137,8 +163,9 @@ class HuajiPlugin(Star):
 
     @filter.custom_filter(UnknownQQSlashCommand, priority=300)
     async def ignore_unknown_slash(self, event: AstrMessageEvent):
-        event.should_call_llm(False)
-        event.stop_event()
+        # Suppress only the fallback. Never stop another plugin's handler.
+        if not _has_host_command(event):
+            event.should_call_llm(True)
 
     @filter.event_message_type(filter.EventMessageType.GROUP_MESSAGE, priority=200)
     async def observe(self, event: AstrMessageEvent):
@@ -150,6 +177,11 @@ class HuajiPlugin(Star):
         # AstrBot 4.29.4 uses True to suppress its default LLM pipeline.
         # Do not allow it to bypass the separate opt-in AI reply guard.
         event.should_call_llm(True)
+        if _has_host_command(event):
+            return
+        slash = _slash_text(event)
+        if slash and not parse_command(slash):
+            return
         sender = str(event.get_sender_id())
         raw = getattr(event.message_obj, "raw_message", None)
         author = (
@@ -183,8 +215,10 @@ class HuajiPlugin(Star):
         except Exception as exc:
             logger.warning(f"滑稽后台消息处理失败：{type(exc).__name__}")
 
-        if not self._auto_reply_allowed(runtime, origin) or parse_command(
-            event.message_str
+        if (
+            slash
+            or parse_command(event.message_str)
+            or not self._auto_reply_allowed(runtime, origin)
         ):
             return
         parts = event.get_messages()
@@ -193,7 +227,7 @@ class HuajiPlugin(Star):
         if not any(isinstance(part, At) and str(part.qq) == self_id for part in parts):
             return
         text = " ".join(part.text for part in parts if isinstance(part, Plain)).strip()
-        if parse_command(text) is not None or text.startswith("/"):
+        if parse_command(text) is not None or is_slash_command(text):
             return
         if self.ai_gate.enter(origin, sender, message_id, 10) is not True:
             return
@@ -219,20 +253,25 @@ class HuajiPlugin(Star):
         """复用 HuaJiBot 的命令词和别名；命中后才执行业务。"""
         if event.get_platform_name() not in QQ_PLATFORMS:
             return
-        parsed = parse_command(event.message_str)
+        parsed = parse_command(_slash_text(event) or event.message_str)
         if parsed is None:
             return
         origin = event.unified_msg_origin
         # Empty allowlist means no access. Use UMO, never a display QQ group number.
         runtime = self.runtime
         if not runtime or not runtime.allowed(origin):
-            event.stop_event()
+            if not _has_host_command(event):
+                event.should_call_llm(True)
+            return
+        # Preserve explicit questions and the legacy Codex /reset in allowed
+        # sessions. In particular, never also clear the host conversation.
+        if parsed[0] not in {"reset", "ai"} and _has_host_command(event):
             return
         sender = str(event.get_sender_id())
         if sender == str(event.get_self_id()):
             event.stop_event()
             return
-        event.should_call_llm(False)
+        event.should_call_llm(True)
         event.stop_event()
         message_id = str(getattr(event.message_obj, "message_id", "") or "")
         wait = self.gate.enter(
@@ -253,6 +292,11 @@ class HuajiPlugin(Star):
         try:
             command, argument = parsed
             started = time.perf_counter()
+            can_send = (
+                runtime.summary.consent(origin, runtime.allowed)
+                if command == "summary"
+                else None
+            )
             # Summaries enforce their own timeout and report it to the group.
             async with asyncio.timeout(None if command == "summary" else 90):
                 result = await self.dispatch(command, argument, event)
@@ -263,6 +307,8 @@ class HuajiPlugin(Star):
             if len(result) > 15000:
                 result = "结果超过单次回复上限，请缩小查询范围。"
             for offset in range(0, len(result), 3000):
+                if can_send and not can_send():
+                    return
                 reply = event.plain_result(result[offset : offset + 3000])
                 if command != "ai":
                     reply.use_markdown(False)

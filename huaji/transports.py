@@ -5,6 +5,7 @@ import json
 import re
 import ssl
 import struct
+import time
 import uuid
 from contextlib import suppress
 from copy import deepcopy
@@ -28,6 +29,7 @@ EVENT_TYPES = {
     "player_achievement": "PlayerAchievement",
 }
 _NSQ_NAME = re.compile(r"[.a-zA-Z0-9_-]{1,64}(?:#ephemeral)?")
+MQ_SEND_TIMEOUT = 5
 
 
 def failure_kind(exc):
@@ -90,10 +92,37 @@ def _minecraft_count(data):
     return count
 
 
+class FeedStatus:
+    """Short connections do not restart the grace period during an outage."""
+
+    def __init__(self):
+        self.offline_since = self.unstable_since = time.time()
+        self.last_connected = None
+
+    def connected(self, now):
+        self.last_connected = now
+        self.offline_since = None
+
+    def disconnected(self, now):
+        if self.offline_since is None:
+            if now - self.last_connected >= 30:
+                self.unstable_since = now
+            self.offline_since = now
+
+    def report(self, now):
+        stable = self.offline_since is None and now - self.last_connected >= 30
+        return {
+            "offline_since": self.offline_since,
+            "last_connected": self.last_connected,
+            "unstable_since": None if stable else self.unstable_since,
+        }
+
+
 class MQClient:
     def __init__(self, http, config, receive, log):
         self.http, self.config, self.receive, self.log = http, config, receive, log
         self.socket = None
+        self.status = FeedStatus()
         self.pending = {}
         self.server_count = 0
         self.roster_revision = 0
@@ -118,10 +147,12 @@ class MQClient:
                     max_msg_size=2_000_000,
                 ) as ws:
                     self.socket, delay = ws, 1
+                    self.status.connected(time.time())
                     try:
                         await self._listen(ws)
                     finally:
                         self.socket = None
+                        self.status.disconnected(time.time())
                         self.server_count = 0
                         await self._queries.cancel_all()
             except asyncio.CancelledError:
@@ -180,7 +211,8 @@ class MQClient:
     async def send(self, value):
         if self.socket is None or self.socket.closed:
             raise ConnectionError("MQ disconnected")
-        await self.socket.send_json(value)
+        async with asyncio.timeout(MQ_SEND_TIMEOUT):
+            await self.socket.send_json(value)
 
     async def query(self, timeout=10):
         try:
@@ -251,12 +283,14 @@ async def read_nsq_frame(reader):
 class NSQConsumer:
     def __init__(self, config, receive, log):
         self.config, self.receive, self.log = config, receive, log
+        self.status = FeedStatus()
 
     async def command(self, writer, name, body=None):
         writer.write(name.encode() + b"\n")
         if body is not None:
             writer.write(struct.pack(">I", len(body)) + body)
-        await writer.drain()
+        async with asyncio.timeout(15):
+            await writer.drain()
 
     async def response(self, reader, writer):
         while True:
@@ -305,6 +339,7 @@ class NSQConsumer:
             await self.command(writer, f"SUB {topic} {channel}")
             await self.response(reader, writer)
             await self.command(writer, "RDY 1")
+            self.status.connected(time.time())
             while True:
                 kind, raw = await asyncio.wait_for(read_nsq_frame(reader), 65)
                 if kind == 0 and raw == b"_heartbeat_":
@@ -329,9 +364,11 @@ class NSQConsumer:
                         await self.command(writer, f"FIN {message_id}")
                     await self.command(writer, "RDY 1")
         finally:
+            self.status.disconnected(time.time())
             writer.close()
             with suppress(Exception):
-                await writer.wait_closed()
+                async with asyncio.timeout(5):
+                    await writer.wait_closed()
 
     async def run(self):
         delay = 1

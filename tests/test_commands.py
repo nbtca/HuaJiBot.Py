@@ -4,14 +4,15 @@ import json
 import re
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import ANY, AsyncMock, Mock
 
 import pytest
 import pytest_asyncio
 from huaji_port.huaji import REVISION, VERSION, routing, runtime
 from huaji_port.huaji.business import PORTAL_URL
-from huaji_port.huaji.commands import Commands
+from huaji_port.huaji.commands import HELP, MINECRAFT_HELP, Commands
 from huaji_port.huaji.configuration import normalize
+from huaji_port.huaji.push_rules import PushRulesPanel
 from huaji_port.huaji.services import TZ, detail_text, next_text, schedule_text
 from huaji_port.huaji.summaries import SummaryError
 
@@ -134,8 +135,61 @@ async def test_summary_acknowledgement_and_failures(commands):
             == reply
         )
         ack.assert_awaited_with(f"收到，正在总结 {day} 的聊天记录…")
-        generate.assert_awaited_with(GROUP, day)
+        generate.assert_awaited_with(GROUP, day, authorized=ANY)
     assert ack.await_count == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "stage", ["ack", "part", "result", "error", "reopen", "unrelated"]
+)
+async def test_manual_summary_requires_continuous_consent(commands, stage):
+    bot = commands.runtime
+    cfg = bot.config["summary"]
+    cfg.update(enabled=True, sessions=[GROUP], min_messages=1, max_prompt_chars=256)
+    at = (datetime.now(TZ) - timedelta(days=1)).timestamp()
+    text = "x" * 300 if stage == "part" else "hello"
+    bot.store.record(GROUP, "id", at, "member", text)
+
+    async def acknowledge(_):
+        if stage == "ack":
+            cfg["sessions"] = []
+
+    class Config(dict):
+        def save_config(self):
+            pass
+
+    async def model(*_):
+        if stage == "part":
+            bot.config["allowed_sessions"] = []
+        elif stage == "result":
+            cfg["enabled"] = False
+        elif stage == "error":
+            cfg["sessions"] = []
+            raise ConnectionError()
+        elif stage == "reopen":
+            raw = Config(allowed_sessions=[GROUP], admin_ids=["admin"])
+            panel = PushRulesPanel(commands, raw)
+            for enabled in (False, True):
+                snapshot = panel.snapshot()
+                snapshot["rules"]["summary"]["enabled"] = enabled
+                await panel.save({k: snapshot[k] for k in ("rules", "revision")})
+            assert bot.config["summary"]["enabled"]
+            assert "_consent_generation" not in json.dumps(raw)
+        elif stage == "unrelated":
+            bot.config["summary"] = {**cfg, "_consent_generation": {"other": 1}}
+        return "report"
+
+    commands.generate.side_effect = model
+    result = await commands.dispatch(
+        "summary", "", GROUP, "user", reply_text=acknowledge
+    )
+    if stage == "unrelated":
+        assert result.endswith("report")
+    else:
+        assert result is None
+    assert commands.generate.await_count == int(stage != "ack")
+    assert GROUP not in bot.summary.busy
 
 
 @pytest.mark.asyncio
@@ -224,7 +278,10 @@ async def test_observer_deduplicates_across_subscription_changes_and_expires_ids
 
 @pytest.mark.asyncio
 async def test_tibo_reset(commands):
+    for help_text in (HELP, MINECRAFT_HELP):
+        assert "/codexreset" in help_text and "/reset" in help_text
     assert routing.parse_command("/reset") == ("reset", "")
+    assert routing.parse_command("/codexreset") == ("reset", "")
     assert routing.parse_command("/resetting") is None
     fetch = commands.services.fetch = AsyncMock()
     dispatch = commands.dispatch

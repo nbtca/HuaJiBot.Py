@@ -1,5 +1,8 @@
 import copy
 import json
+import shutil
+import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -14,6 +17,32 @@ from huaji_port.huaji.push_rules import (
 from huaji_port.huaji.runtime import Runtime
 
 ORIGIN = "bot:GroupMessage:allowed"
+
+
+def test_panel_github_route_identity_and_round_trip():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is unavailable")
+    raw = {"allowed_sessions": [ORIGIN]}
+    rules = read_rules(normalize(raw))
+    rules["github"] = {
+        "groups": {"a": [], "ab": [ORIGIN]},
+        "routes": {"org/a": "a", "org/ab": "ab"},
+    }
+    result = subprocess.run(
+        [node, Path(__file__).with_name("test_push_rules_panel.mjs")],
+        input=json.dumps({"rules": rules, "status": {"queue": {}}, **raw}),
+        text=True,
+        encoding="utf-8",
+        stdout=subprocess.PIPE,
+        check=True,
+        timeout=15,
+    )
+    candidate, _ = build_candidate(raw, json.loads(result.stdout))
+    assert read_rules(normalize(candidate))["github"] == {
+        "groups": {"abd": [ORIGIN], "abc": [], "pasted": []},
+        "routes": {"org/a": "abc", "org/ab": "abd"},
+    }
 
 
 class Config(dict):
@@ -172,6 +201,30 @@ async def test_panel_event_changes_override_legacy_command_and_survive_reload(tm
         "disabled_events"
     ] == ["PlayerDeath"]
     await plugin.runtime.close()
+
+
+@pytest.mark.asyncio
+async def test_readded_bridge_does_not_inherit_legacy_event_switches(tmp_path):
+    raw, plugin, panel = setup(tmp_path)
+    runtime = plugin.runtime
+    runtime.store.set("mc-events:" + ORIGIN, ["Chat"])
+    initial = panel.snapshot()
+    group = initial["rules"]["bridge"]["clients"][0]["groups"].pop()
+    removed = await panel.save(
+        {"revision": initial["revision"], "rules": initial["rules"]}
+    )
+    group["disabled_events"] = []
+    removed["rules"]["bridge"]["clients"][0]["groups"].append(group)
+    saved = await panel.save(
+        {"revision": removed["revision"], "rules": removed["rules"]}
+    )
+    assert saved["rules"]["bridge"]["clients"][0]["groups"] == [group]
+    rule = normalize(json.loads(raw.path.read_text()))["minecraft_clients"][0][
+        "groups"
+    ][0]
+    assert rule["events_revision"] and runtime.disabled_events(rule) == []
+    assert runtime.store.get("mc-events:" + ORIGIN) == ["Chat"]
+    await runtime.close()
 
 
 @pytest.mark.parametrize(

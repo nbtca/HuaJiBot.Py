@@ -1,6 +1,7 @@
 """Independent periodic jobs and the calendar reminder window."""
 
 import asyncio
+import time
 from datetime import datetime, timedelta
 
 from .business import calendar_notifications
@@ -47,6 +48,8 @@ class CalendarReminders:
         self.log = log
         self.config, self.services, self.enqueue = config, services, enqueue
         self._calendar = self._day = self._events = None
+        self.last_success_at = self.last_failure_at = None
+        self._fresh_calendar = None
 
     def _notifications(self, cal, now, rules, club):
         # The day-wide window covers all possible reminders until local midnight.
@@ -80,15 +83,28 @@ class CalendarReminders:
         try:
             cal = await self.services.calendar_data(max_age=CALENDAR_REFRESH)
         except Exception as exc:
+            if url == self.config.get("calendar_url"):
+                self.last_failure_at = time.time()
             self.log(f"calendar_refresh failed: {failure_kind(exc)}")
             if not rules or not current():
                 return
             # The last good calendar may still be within the service's grace period.
             cal = await self.services.calendar_data()
+        else:
+            # A cache hit inside CALENDAR_REFRESH is still the same refresh.
+            if (
+                url == self.config.get("calendar_url")
+                and cal is not self._fresh_calendar
+            ):
+                self._fresh_calendar = cal
+                self.last_success_at = time.time()
         if not rules or not current():
             return
         jobs = await asyncio.to_thread(self._notifications, cal, now, rules, club)
         if not current():
             return
         for key, origin, text, due in jobs:
-            self.enqueue(key, origin, text, due)
+            try:
+                self.enqueue(key, origin, text, due)
+            except ValueError as exc:  # Invalid text size or QueueFull.
+                self.log(f"calendar_enqueue failed: {failure_kind(exc)}")

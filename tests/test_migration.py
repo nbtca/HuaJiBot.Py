@@ -494,7 +494,11 @@ async def test_http_push_auth_scope_and_github_signature(tmp_path):
                 assert response.status == 202
         body = json.dumps(
             {
-                "repository": {"full_name": "org/repo", "default_branch": "main"},
+                "repository": {
+                    "full_name": "org/repo",
+                    "default_branch": "main",
+                    "private": False,
+                },
                 "sender": {"login": "user", "type": "User"},
                 "ref": "refs/heads/main",
                 "commits": [
@@ -949,7 +953,13 @@ def test_ticket_card_groups_stages_and_marks_stalled_ages_red(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "base", ["https://api.nbtca.space", "https://api.nbtca.space/"]
+    "base",
+    [
+        "https://api.nbtca.space",
+        "https://api.nbtca.space/",
+        "https://api.nbtca.space/v2",
+        "https://api.nbtca.space/v2/",
+    ],
 )
 def test_saturday_migrates_saved_default_only(base):
     default = "https://api.nbtca.space/v3"

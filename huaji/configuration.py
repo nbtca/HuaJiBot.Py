@@ -100,7 +100,11 @@ def _merge_extensions(result, overrides):
 def normalize(raw):
     result = dict(raw)
     # AstrBot persists old defaults. Preserve deliberately configured gateways.
-    if result.get("tickets_url", "").rstrip("/") in ("", "https://api.nbtca.space"):
+    if result.get("tickets_url", "").rstrip("/") in (
+        "",
+        "https://api.nbtca.space",
+        "https://api.nbtca.space/v2",
+    ):
         result["tickets_url"] = SATURDAY_V3
     extra = json.loads(raw.get("extensions_json", "{}") or "{}")
     if not isinstance(extra, dict):

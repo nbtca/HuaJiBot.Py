@@ -30,11 +30,14 @@ from .routing import expire, parse_command
 from .scheduler import CalendarReminders, Scheduler
 from .services import TZ
 from .shared_io import finish_write
-from .state import State
+from .state import QueueFull, State
 from .summaries import Summaries
 from .ticket_card import render_tickets
 from .transports import MQClient, NSQConsumer
 from .webhooks import github_envelope, push_app
+
+_DEFERRED_GITHUB = "github-deferred:"
+_DEFERRED_LIMIT = 1000
 
 
 class Runtime:
@@ -55,7 +58,7 @@ class Runtime:
         self.send, self.send_media = send, send_media
         self.send_receipt, self.recall = send_receipt, recall
         self.tasks, self.bridges = [], []
-        self.github_client = self.runner = None
+        self.github_client = self.nsq_consumer = self.runner = None
         self._lifecycle = asyncio.Lock()
         self._shutdown = None
         self.health = Health(self, platform)
@@ -83,6 +86,7 @@ class Runtime:
             self.repair_tick,
             self._history_tick,
             self.minecraft.retry_recalls,
+            self.retry_github,
         ]
         self.news = None
         if config.get("news", {}).get("enabled", True):
@@ -125,13 +129,26 @@ class Runtime:
             self._start_task(self.github_client.run(), "github")
         nsq = self.config.get("repair", {}).get("nsq", {})
         if nsq.get("enabled"):
-            consumer = NSQConsumer(nsq, self.repair_event, self.log)
-            self._start_task(consumer.run(), "nsq")
+            self.nsq_consumer = NSQConsumer(nsq, self.repair_event, self.log)
+            self._start_task(self.nsq_consumer.run(), "nsq")
         self._start_task(self.delivery_loop(), "delivery")
         self._start_task(self.scheduler.run(), "scheduler")
 
     def _start_task(self, coroutine, name):
-        self.tasks.append(asyncio.create_task(coroutine, name=f"huaji:{name}"))
+        task = asyncio.create_task(coroutine, name=f"huaji:{name}")
+        self.tasks.append(task)
+        task.add_done_callback(self._worker_done)
+
+    def _worker_done(self, task):
+        if self._shutdown is not None:
+            return
+        error = None if task.cancelled() else task.exception()
+        reason = (
+            "cancelled"
+            if task.cancelled()
+            else (type(error).__name__ if error else "returned")
+        )
+        self.log(f"{task.get_name()} stopped unexpectedly: {reason}")
 
     async def start_http(self):
         if self._shutdown:
@@ -140,6 +157,8 @@ class Runtime:
         if self.runner or not (cfg.get("enabled") or cfg.get("health_enabled")):
             return
         app = push_app(cfg, self.enqueue, self.github_event, self.health.handle)
+        if cfg.get("health_enabled"):
+            app.router.add_get("/readyz", self.health.ready)
         runner = web.AppRunner(app, access_log=None)
         await runner.setup()
         try:
@@ -176,7 +195,7 @@ class Runtime:
             await asyncio.gather(*self.tasks, return_exceptions=True)
             self.tasks.clear()
             self.bridges.clear()
-            self.github_client = None
+            self.github_client = self.nsq_consumer = None
             self.store.close()
 
     def enqueue(self, key, origin, text, due=None, payload=None, *, updates=None):
@@ -191,6 +210,14 @@ class Runtime:
     async def _deliver(self, key, origin, text, payload):
         if not self.allowed(origin):
             return "cancelled"
+        if key.startswith("summary:"):
+            cfg = self.config.get("summary", {})
+            if (
+                not cfg.get("enabled")
+                or not cfg.get("scheduled")
+                or origin not in cfg.get("sessions", ())
+            ):
+                return "cancelled"
         if key.startswith("news:") and (
             not self.news
             or not key.startswith("news:juya:")
@@ -225,7 +252,7 @@ class Runtime:
             raise ConnectionError("No platform for session")
         return "sent"
 
-    async def github_event(self, kind, body, delivery=""):
+    async def github_event(self, kind, body, delivery="", *, from_mq=False):
         cfg = self.config.get("github", {})
         if not cfg.get("enabled") or not should_broadcast(kind, body):
             return
@@ -241,6 +268,7 @@ class Runtime:
                 for origin in dict.fromkeys(github_targets(body, cfg))
                 if self.allowed(origin)
                 and not self.store.get(f"accepted:github:{delivery}:{origin}")
+                and not self.store.get(f"{_DEFERRED_GITHUB}github:{delivery}:{origin}")
             ]
             if not targets:
                 return
@@ -258,16 +286,55 @@ class Runtime:
             if not current.get("enabled"):
                 return
             destinations = set(github_targets(body, current))
+            deferred = {}
             for origin in targets:
                 if origin not in destinations:
                     continue
-                self.enqueue(
-                    f"github:{delivery}:{origin}", origin, text, payload=payload
-                )
+                key = f"github:{delivery}:{origin}"
+                try:
+                    self.enqueue(key, origin, text, payload=payload)
+                except QueueFull:
+                    # HTTP can return 503. MQ cannot replay a frame, so persist
+                    # the prepared notification and just enough data to recheck routing.
+                    if not from_mq:
+                        raise
+                    repo = body["repository"]
+                    deferred[_DEFERRED_GITHUB + key] = {
+                        "repository": {
+                            k: repo[k]
+                            for k in ("full_name", "private", "visibility")
+                            if k in repo
+                        },
+                        "origin": origin,
+                        "text": text,
+                        "payload": payload,
+                    }
+            if deferred:
+                self.store.set_many(deferred)
+                self.log(f"GitHub MQ deferred {len(deferred)} notification(s)")
 
     async def github_mq_event(self, value):
         if envelope := github_envelope(value):
-            await self.github_event(*envelope)
+            # Persist this frame for the original targets before pausing intake.
+            await self.github_event(*envelope, from_mq=True)
+            while self.store.deferred_count() >= _DEFERRED_LIMIT:
+                await asyncio.sleep(2)
+
+    async def retry_github(self, now):
+        cfg = self.config.get("github", {})
+        for key, entry in self.store.namespace(_DEFERRED_GITHUB).items():
+            if not isinstance(entry, dict):
+                self.log("Invalid deferred GitHub notification")
+                continue
+            origin = entry["origin"]
+            if cfg.get("enabled") and origin in github_targets(entry, cfg):
+                try:
+                    self.enqueue(key, origin, entry["text"], payload=entry["payload"])
+                except QueueFull:
+                    break
+            # A crash between acceptance and delete is safe: the queue owns
+            # the original per-target deduplication marker.
+            self.store.delete(_DEFERRED_GITHUB + key)
 
     async def repair_event(self, delivery, body):
         cfg = self.config.get("repair", {})
@@ -335,7 +402,8 @@ class Runtime:
 
     async def tickets(self, since=None):
         async def fetch_json(url):
-            return json.loads(await self.services.fetch(url, ttl=60))
+            # Never mix stale pages with a fresh offset or a consistency check.
+            return json.loads(await self.services.fetch(url, ttl=0))
 
         return await active_tickets(
             fetch_json,

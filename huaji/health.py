@@ -5,6 +5,7 @@ from datetime import datetime
 from aiohttp import web
 
 from . import REVISION, VERSION
+from .configuration import SATURDAY_V3
 from .services import TZ
 
 
@@ -48,20 +49,79 @@ class Health:
         self.sockets[platform_id] = current
         return True
 
-    def report(self, now):
+    def _base(self, now):
         bot = self.runtime
         platforms = {s.split(":", 1)[0] for s in bot.config.get("allowed_sessions", [])}
         problems = []
         if not platforms or not all(self._connected(p, now) for p in platforms):
             problems.append("qq_offline")
+        if any(task.done() for task in bot.tasks):
+            problems.append("worker_stopped")
+        tickets_api = "disabled"
+        if bot.config.get("tickets_enabled") or bot.config.get("repair", {}).get(
+            "reminder_enabled"
+        ):
+            tickets_api = (
+                "v3"
+                if bot.config.get("tickets_url", "").rstrip("/") == SATURDAY_V3
+                else "custom"
+            )
+        return {
+            "version": VERSION,
+            "revision": REVISION,
+            "tickets_api": tickets_api,
+            "problems": problems,
+        }
+
+    async def ready(self, request):
+        # Deployment readiness should not depend on a previous build's failed
+        # notifications or a third-party feed's availability.
+        report = self._base(time.time())
+        running = {t.get_name() for t in self.runtime.tasks if not t.done()}
+        if not {"huaji:delivery", "huaji:scheduler"} <= running:
+            report["problems"].append("workers_not_ready")
+        return web.json_response(
+            report,
+            status=503 if report["problems"] else 200,
+            headers={"Cache-Control": "no-store"},
+        )
+
+    def report(self, now):
+        bot = self.runtime
+        report = self._base(now)
+        problems = report["problems"]
         if len(self.reconnects) == 3 and now - self.reconnects[0] <= 180:
             problems.append("qq_reconnecting")
         if now - (self.last_inbound or self.started) > 8 * 3600:
             problems.append("qq_silent")
         if self.last_command_error and now - self.last_command_error < 300:
             problems.append("command_failed")
-        if any(task.done() for task in bot.tasks):
-            problems.append("worker_stopped")
+        upstreams = {}
+        for name, client in [
+            ("github", bot.github_client),
+            ("nsq", bot.nsq_consumer),
+            *((f"minecraft_{i}", c) for i, c in enumerate(bot.bridges)),
+        ]:
+            if client is None:
+                continue
+            if name != "nsq" and (client.socket is None or client.socket.closed):
+                # A full queue can pause the consumer inside its receive callback.
+                client.status.disconnected(now)
+            upstreams[name] = client.status.report(now)
+            since = upstreams[name]["unstable_since"]
+            if since is not None and now - since >= 180:
+                problems.append(f"{name}_offline")
+        if bot.config.get("calendar_enabled"):
+            last = bot.calendar.last_success_at
+            upstreams["calendar"] = {
+                "last_success": last,
+                "last_failure": bot.calendar.last_failure_at,
+            }
+            if now - (last or self.started) > 600:
+                problems.append("calendar_stale")
+        deferred = bot.store.deferred_count()
+        if deferred:
+            problems.append("github_deferred")
         overdue, failed = bot.store.delivery_alarms(now)
         if overdue:
             problems.append("queue_overdue")
@@ -70,9 +130,9 @@ class Health:
         if bot.summary_failures(datetime.fromtimestamp(now, TZ)):
             problems.append("summary_failed")
         return {
-            "version": VERSION,
-            "revision": REVISION,
-            "problems": problems,
+            **report,
+            "upstreams": upstreams,
+            "deferred_github": deferred,
             "last_inbound": self.last_inbound,
             "last_receipt": self.last_receipt,
         }

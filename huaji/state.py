@@ -3,6 +3,7 @@
 import json
 import sqlite3
 import time
+from contextlib import contextmanager
 
 MARKER_RETENTION = 30 * 86400
 _PART_SIZE = 2500
@@ -156,6 +157,24 @@ class State:
         with self.db:
             self.db.execute("DELETE FROM kv WHERE key=?", (key,))
 
+    @contextmanager
+    def revoke_summaries(self, origins):
+        """Roll back cancellations if the panel cannot save the new rules."""
+        with self.db:
+            for origin in origins:
+                self.db.execute(
+                    """UPDATE queue SET status='cancelled'
+                       WHERE origin=? AND status='pending' AND id GLOB 'summary:*'""",
+                    (origin,),
+                )
+                # Match the full origin literally, including any glob characters.
+                self.db.execute(
+                    """DELETE FROM kv WHERE key GLOB 'summary:????-??-??:*:retry'
+                       AND substr(key, length('summary:YYYY-MM-DD:')+1)=?""",
+                    (origin + ":retry",),
+                )
+            yield
+
     def record(self, origin, message_id, timestamp, sender, text):
         with self.db:
             self.db.execute(
@@ -226,6 +245,19 @@ class State:
             "DELETE FROM queue WHERE status IN ('sent','cancelled') AND created<?",
             (now - 7 * 86400,),
         )
+        # Retain terminal status and deduplication keys for diagnostics. A
+        # failed batch's due time is set when the final attempt is exhausted.
+        self.db.execute(
+            """UPDATE queue SET text='', payload=NULL
+               WHERE status='failed' AND max(created,due)<?
+                 AND (text!='' OR payload IS NOT NULL)""",
+            (now - 90 * 86400,),
+        )
+
+    def deferred_count(self):
+        return self.db.execute(
+            "SELECT count(*) FROM kv WHERE key GLOB 'github-deferred:*'"
+        ).fetchone()[0]
 
     def delivery_alarms(self, now):
         return self.db.execute(
@@ -243,6 +275,10 @@ class State:
 
     def card_paths(self):
         paths = set()
+        for entry in self.namespace("github-deferred:").values():
+            payload = entry.get("payload") if isinstance(entry, dict) else None
+            if isinstance(payload, dict) and isinstance(payload.get("image"), str):
+                paths.add(payload["image"])
         for (raw,) in self.db.execute(
             "SELECT CAST(payload AS BLOB) FROM queue WHERE payload IS NOT NULL"
         ):

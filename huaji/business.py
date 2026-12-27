@@ -45,6 +45,13 @@ def member_name(ticket):
     return str(member.get("alias") or "").strip() or "未设置昵称"
 
 
+def _ticket_id(ticket):
+    value = ticket.get("eventId") if isinstance(ticket, dict) else None
+    if type(value) is int or (isinstance(value, str) and value.isdecimal()):
+        return int(value)
+    raise ValueError("Invalid Saturday eventId")
+
+
 async def active_tickets(fetch_json, base, since=None, max_pages=200, concurrency=8):
     """Read all active pages and detail records, keeping only tickets created at or
     after since when it is given; failures do not pretend completeness."""
@@ -53,26 +60,31 @@ async def active_tickets(fetch_json, base, since=None, max_pages=200, concurrenc
     url = f"{base.rstrip('/')}/events"
 
     async def listed(status):
-        ids = []
+        rows = []
         for page_index in range(max_pages):
             page = await fetch_json(
                 f"{url}?status={status}&order=DESC&limit={_TICKET_PAGE_SIZE}"
                 f"&offset={page_index * _TICKET_PAGE_SIZE}"
             )
-            if not isinstance(page, list):
+            if not isinstance(page, list) or len(page) > _TICKET_PAGE_SIZE:
                 raise ValueError("Invalid Saturday list")
-            ids.extend(
-                int(item["eventId"])
-                for item in page
-                if since is None or timestamp(item["gmtCreate"]) >= since
-            )
+            # Even excluded rows can shift the offset of the next page.
+            for item in page:
+                event_id = _ticket_id(item)
+                include = since is None or timestamp(item["gmtCreate"]) >= since
+                rows.append((event_id, include))
             if len(page) < _TICKET_PAGE_SIZE:
-                return ids
+                return rows
         raise ValueError("工单分页超过上限，拒绝返回不完整汇总")
 
     async def detailed(event_id):
         detail = await fetch_json(f"{url}/{event_id}")
-        if detail.get("status") not in STAGES:
+        if _ticket_id(detail) != event_id:
+            raise ValueError("Mismatched Saturday eventId")
+        status = detail.get("status")
+        if not isinstance(status, str) or not status.strip():
+            raise ValueError("Invalid Saturday status")
+        if status not in STAGES:
             return None  # Ticket may have closed between list and detail requests.
         last = timestamp(detail["gmtCreate"])
         for log in detail.get("logs", []):
@@ -80,9 +92,19 @@ async def active_tickets(fetch_json, base, since=None, max_pages=200, concurrenc
         return {**detail, "last_activity": last}
 
     lists = await _ticket_map(listed, STAGES, concurrency)
-    ids = dict.fromkeys(i for page in lists for i in page)
+    if any(len(rows) >= _TICKET_PAGE_SIZE for rows in lists):
+        # Tickets can move between stages. Require two consecutive matching
+        # scans across all stages, allowing one extra scan after a change.
+        for _ in range(2):
+            previous = lists
+            lists = await _ticket_map(listed, STAGES, concurrency)
+            if lists == previous:
+                break
+        else:
+            raise ValueError("工单分页持续变动，拒绝返回不完整汇总")
+    ids = dict.fromkeys(i for rows in lists for i, include in rows if include)
     details = await _ticket_map(detailed, ids, concurrency)
-    return list({t["eventId"]: t for t in details if t is not None}.values())
+    return [t for t in details if t is not None]
 
 
 async def _ticket_map(load, items, concurrency):
@@ -354,14 +376,23 @@ def github_message(kind, body):
 
 
 def github_targets(body, config):
-    repo = body.get("repository", {})
+    repo = body.get("repository")
+    if not isinstance(repo, dict) or not isinstance(repo.get("full_name"), str):
+        return []
     routes = config.get("routes", {})
-    name = repo.get("full_name", "")
+    name = repo["full_name"]
     group = routes.get(name)
-    if group is None and isinstance(name, str):
+    if group is None:
         # Keep the spelling shown in the panel, matching GitHub case-insensitively.
         folded = name.casefold()
         group = next((v for k, v in routes.items() if k.casefold() == folded), None)
-    if group is None and repo.get("private", False):
-        return []
-    return config.get("groups", {}).get(group if group is not None else "default", [])
+    if group is None:
+        # Require at least one public signal and agreement from every supplied field.
+        if "private" not in repo and "visibility" not in repo:
+            return []
+        if "private" in repo and repo["private"] is not False:
+            return []
+        if "visibility" in repo and repo["visibility"] != "public":
+            return []
+        group = "default"
+    return config.get("groups", {}).get(group, [])

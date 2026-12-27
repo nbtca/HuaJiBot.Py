@@ -5,7 +5,7 @@
 [浙大宁波理工学院计算机协会](https://nbtca.space)的 QQ 机器人，以 [AstrBot](https://github.com/AstrBotDevs/AstrBot) 插件形式运行在 QQ 官方机器人上。
 
 [![CI](https://github.com/nbtca/HuaJiBot.Py/actions/workflows/ci.yml/badge.svg)](https://github.com/nbtca/HuaJiBot.Py/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-0.6.0-blue)](metadata.yaml)
+[![Version](https://img.shields.io/badge/version-0.6.1-blue)](metadata.yaml)
 [![Python](https://img.shields.io/badge/python-3.12-3776ab?logo=python&logoColor=white)](pyproject.toml)
 [![AstrBot](https://img.shields.io/badge/AstrBot-4.x-7c3aed)](https://github.com/AstrBotDevs/AstrBot)
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-green)](LICENSE)
@@ -30,7 +30,7 @@ HuaJiBot.Py 把 [HuaJiBot.NET](https://github.com/nbtca/HuaJiBot.NET) 的业务�
 | `总结 [今天/昨天/前天]` | 群聊摘要，需要先开启消息记录 |
 | `公告 内容` | 管理员在当前群发文本公告 |
 | `问 问题` | 用 AstrBot 当前模型回答单轮问题 |
-| `/reset` | 查询 [AIHOT](https://aihot.news/api/v1/codex-resets) 最近收录的 Tibo（@thsottiaux）Codex 额度重置公告，显示北京时间和来源名称，不含原帖链接。主源不可用时改查 [Codex Resets](https://codex-resets.com/api/v1/resets) 英文原文。共享缓存 60 秒，收录可能延迟，预告不代表个人额度已到账。 |
+| `/codexreset`（兼容 `/reset`） | 查询 [AIHOT](https://aihot.news/api/v1/codex-resets) 最近收录的 Tibo（@thsottiaux）Codex 额度重置公告，显示北京时间和来源名称，不含原帖链接。主源不可用时改查 [Codex Resets](https://codex-resets.com/api/v1/resets) 英文原文。共享缓存 60 秒，收录可能延迟，预告不代表个人额度已到账。若宿主占用 `/reset`，请用 `/codexreset`。 |
 | `早报` 或 `资讯 早报` | 查看最新一期橘鸦 AI 早报 |
 | `状态` | 插件版本、构建提交号和通知队列状态 |
 | `帮助` | 命令列表 |
@@ -45,7 +45,7 @@ HuaJiBot.Py 把 [HuaJiBot.NET](https://github.com/nbtca/HuaJiBot.NET) 的业务�
 - Minecraft 群聊与游戏内聊天双向转发，见 [Minecraft 消息桥](docs/minecraft.md)
 - 定时群聊日报，以及带鉴权的 HTTP 推送接口
 
-维修工单默认使用 Saturday V3（`https://api.nbtca.space/v3`）。旧配置中的 `https://api.nbtca.space` 会自动切换到 V3，自定义地址保持不变。工单卡片和超期提醒只显示接单人的公开昵称。昵称为空时显示“未设置昵称”，未接单或接单人不可见时留空。群消息不会用学号、用户 ID 或邮箱代替昵称。
+维修工单默认使用 Saturday V3（`https://api.nbtca.space/v3`）。加载配置时，官方根地址和 `https://api.nbtca.space/v2` 自动切换到 V3，自定义网关保持不变。可通过本机 `/readyz` 的 `tickets_api` 确认生效版本。工单卡片和超期提醒只显示接单人的公开昵称。昵称为空时显示“未设置昵称”，未接单或接单人不可见时留空。群消息不会用学号、用户 ID 或邮箱代替昵称。
 
 通知先写入 SQLite 持久队列再发送，失败退避重试，重启后继续投递，细节见[可靠性与状态](docs/reliability.md)。插件还在 AstrBot 侧栏提供“推送规则”页面，可视化编辑各类推送的目标群和过滤规则。
 
@@ -78,7 +78,7 @@ Get-Content -Raw -Encoding utf8 tools/qq_panel.py | ssh macmini "$remote --apply
 ## 快速开始
 
 1. 部署 AstrBot 4.29.4 或兼容的 4.x 版本，用 `qq_official` 或 `qq_official_webhook` 适配器连接 QQ。
-2. 从 [CI 构建产物](https://github.com/nbtca/HuaJiBot.Py/actions/workflows/ci.yml)下载 `astrbot_plugin_huaji-v0.6.0.zip`，在 AstrBot WebUI 上传安装。手动安装时插件目录必须叫 `astrbot_plugin_huaji`。
+2. 从 [CI 构建产物](https://github.com/nbtca/HuaJiBot.Py/actions/workflows/ci.yml)下载 `astrbot_plugin_huaji-v0.6.1.zip`，在 AstrBot WebUI 上传安装。手动安装时插件目录必须叫 `astrbot_plugin_huaji`。
 3. 在插件设置里填写 `allowed_sessions` 和 `admin_ids`。`allowed_sessions` 是群的完整 UMO，可在群里发送 `/sid` 获取；名单为空时不响应任何群。
 4. 在群里发送 `@机器人 日程` 测试。
 

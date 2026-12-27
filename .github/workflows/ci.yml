@@ -102,7 +102,7 @@ jobs:
           deadline = time.monotonic() + 120
           while time.monotonic() < deadline:
               try:
-                  with urllib.request.urlopen("http://127.0.0.1:6186/healthz", timeout=4) as response:
+                  with urllib.request.urlopen("http://127.0.0.1:6186/readyz", timeout=4) as response:
                       report = json.load(response)
               except HTTPError as exc:
                   print("Health check returned", exc.code)
@@ -111,7 +111,7 @@ jobs:
               else:
                   if report.get("revision") != sys.argv[1]:
                       sys.exit("Deployed revision does not match this build")
-                  print("QQ gateway ready at", report["revision"])
+                  print("QQ gateway ready at", report["revision"], "tickets:", report["tickets_api"])
                   break
               time.sleep(5)
           else:

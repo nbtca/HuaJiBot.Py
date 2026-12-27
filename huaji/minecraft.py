@@ -246,13 +246,14 @@ async def query_players(clients, targets, services):
         if not batch:
             lines.append(f"{bridge_name}：查询超时！")
             continue
+        sources = []
         for value in batch:
             source = value.get("source")
-            name = client.config.get("name") or (
-                source.get("display_name", "服务器")
-                if isinstance(source, dict)
-                else "服务器"
-            )
+            label = source.get("display_name") if isinstance(source, dict) else None
+            sources.append(label if isinstance(label, str) and label else "服务器")
+        alias = client.config.get("name") if len(set(sources)) == 1 else None
+        for value, source_name in zip(batch, sources, strict=True):
+            name = alias or source_name
             data = value.get("data")
             players = data.get("players") if isinstance(data, dict) else None
             if not isinstance(players, list) or not all(

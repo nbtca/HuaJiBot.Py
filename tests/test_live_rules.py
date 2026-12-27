@@ -120,6 +120,25 @@ def scheduled(make_bot):
     return bot, save
 
 
+@pytest.mark.parametrize("change", ["sessions", "scheduled"])
+async def test_reopening_schedule_never_restores_revoked_work(scheduled, change):
+    bot, save = scheduled
+    key = f"summary:{YESTERDAY.date()}:{A}"
+    previous = f"summary:{(YESTERDAY - timedelta(days=1)).date()}:{A}"
+    bot.enqueue(previous, A, "private" * 600)
+    bot.enqueue("other", A, "unrelated")
+    bot.store.set_many({key + ":attempts": 1, key + ":retry": NOW.timestamp()})
+    authorized = bot.summary.consent(A, bot.allowed, scheduled=True)
+    await save("summary", **{change: [B] if change == "sessions" else False})
+    await save("summary", **{change: [A, B] if change == "sessions" else True})
+    assert not authorized()
+    assert bot.store.get(key + ":retry") is None
+    await bot.summary_tick(NOW)
+    assert bot.store.counts() == {"pending": 2, "cancelled": 2}
+    assert not bot.store.get("accepted:" + key)
+    assert bot.store.get(f"accepted:summary:{YESTERDAY.date()}:{B}")
+
+
 async def test_unrelated_save_during_last_summary_minute(scheduled):
     bot, save = scheduled
 

@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock
 import aiohttp
 import pytest
 from aiohttp import web
+from huaji_port.huaji.business import github_targets
 from huaji_port.huaji.configuration import normalize
 from huaji_port.huaji.github_bridge import (
     GitHubPresentation,
@@ -30,6 +31,7 @@ def event(kind="push"):
             "full_name": "nbtca/HuaJiBot.Py",
             "default_branch": "main",
             "private": False,
+            "visibility": "public",
             "language": "Python",
             "stargazers_count": 12,
             "forks_count": 3,
@@ -354,6 +356,99 @@ async def test_original_mq_envelope_dedupe_and_media_survive_restart(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("revoke", [None, "route", "session"])
+async def test_mq_partial_admission_survives_restart_and_rechecks_routes(
+    tmp_path, revoke
+):
+    second = "bot:GroupMessage:second"
+    cfg = config()
+    cfg["allowed_sessions"].append(second)
+    cfg["github"]["groups"]["default"] = [ORIGIN, second]
+    envelope = {
+        "type": "webhook",
+        "data": {
+            "headers": {"X-GitHub-Event": "issues", "X-GitHub-Delivery": "sample"},
+            "body": event("issues"),
+        },
+    }
+    bot = Runtime(cfg, None, tmp_path, AsyncMock(), None, print, send_media=AsyncMock())
+    try:
+        bot.github_presentation.shorten = AsyncMock(return_value=None)
+        bot.github_presentation.card = AsyncMock(return_value="card.png")
+        with bot.store.db as db:
+            db.executemany(
+                "INSERT INTO queue(id,origin,text,due,created) VALUES (?,?,'x',0,0)",
+                ((str(i), ORIGIN) for i in range(999)),
+            )
+        await bot.github_mq_event(envelope)
+        await bot.github_mq_event(envelope)
+        await bot.retry_github(None)
+        bot.github_presentation.card.assert_awaited_once()
+        assert bot.store.get("accepted:github:sample:" + ORIGIN)
+        assert not bot.store.get("accepted:github:sample:" + second)
+        assert bot.store.deferred_count() == 1
+        assert "github_deferred" in bot.health.report(time.time())["problems"]
+        bot.store.finish("0", "sent")
+    finally:
+        await bot.close()
+
+    if revoke == "route":
+        cfg["github"]["groups"]["default"] = [ORIGIN]
+    if revoke == "session":
+        cfg["allowed_sessions"] = [ORIGIN]
+    bot = Runtime(cfg, None, tmp_path, AsyncMock(), None, print)
+    try:
+        assert "card.png" in bot.store.card_paths()
+        await bot.retry_github(None)
+        await bot.retry_github(None)
+        assert bot.store.deferred_count() == 0
+        assert bot.store.counts()["pending"] == (999 if revoke else 1000)
+        assert bool(bot.store.get("accepted:github:sample:" + second)) == (not revoke)
+    finally:
+        await bot.close()
+
+
+@pytest.mark.asyncio
+async def test_full_deferred_queue_persists_current_frame_before_pausing(
+    tmp_path, monkeypatch
+):
+    from huaji_port.huaji import runtime
+    from huaji_port.huaji.state import QueueFull
+
+    monkeypatch.setattr(runtime, "_DEFERRED_LIMIT", 1)
+    bot = Runtime(config(), None, tmp_path, AsyncMock(), None, print)
+    bot.github_presentation.shorten = AsyncMock(return_value=None)
+    bot.store.set("github-deferred:github:old:" + ORIGIN, {"origin": ORIGIN})
+    full = asyncio.Event()
+
+    def saturated(*args, **kwargs):
+        full.set()
+        raise QueueFull()
+
+    monkeypatch.setattr(bot, "enqueue", saturated)
+    frame = {
+        "type": "webhook",
+        "data": {
+            "headers": {"X-GitHub-Event": "issues", "X-GitHub-Delivery": "new"},
+            "body": event("issues"),
+        },
+    }
+    task = asyncio.create_task(bot.github_mq_event(frame))
+    try:
+        await asyncio.wait_for(full.wait(), 2)
+        assert not task.done()
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await bot.close()
+    store = State(tmp_path / "huaji.db")
+    try:
+        assert store.get("github-deferred:github:new:" + ORIGIN)["origin"] == ORIGIN
+    finally:
+        store.close()
+
+
+@pytest.mark.asyncio
 async def test_image_failure_falls_back_to_text(tmp_path):
     runtime = Runtime(
         config(),
@@ -376,6 +471,32 @@ async def test_image_failure_falls_back_to_text(tmp_path):
     await runtime.close()
 
 
+@pytest.mark.parametrize(
+    "fields,public",
+    [
+        ({"private": False}, True),
+        ({"visibility": "public"}, True),
+        ({"private": False, "visibility": "public"}, True),
+        ({}, False),
+        ({"private": True}, False),
+        ({"private": 0}, False),
+        ({"private": "false"}, False),
+        ({"visibility": "internal"}, False),
+        ({"private": False, "visibility": "private"}, False),
+        ({"private": False, "visibility": "internal"}, False),
+        ({"private": False, "visibility": None}, False),
+        ({"private": True, "visibility": "public"}, False),
+        ({"private": None, "visibility": "public"}, False),
+    ],
+)
+def test_only_unambiguously_public_repos_use_default_route(fields, public):
+    body = {"repository": {"full_name": "Org/Repo", **fields}}
+    cfg = {"groups": {"default": ["all"], "team": [ORIGIN]}}
+    assert github_targets(body, cfg) == (["all"] if public else [])
+    cfg["routes"] = {"org/repo": "team"}
+    assert github_targets(body, cfg) == [ORIGIN]
+
+
 @pytest.mark.asyncio
 async def test_private_or_filtered_event_never_builds_card_or_shortlink(tmp_path):
     runtime = Runtime(
@@ -391,7 +512,11 @@ async def test_private_or_filtered_event_never_builds_card_or_shortlink(tmp_path
     runtime.github_presentation.shorten = AsyncMock()
     body = event()
     body["repository"]["private"] = True
+    await runtime.github_event("push", body, "conflict")
+    body["repository"]["visibility"] = "private"
     await runtime.github_event("push", body, "private")
+    del body["repository"]["private"], body["repository"]["visibility"]
+    await runtime.github_event("push", body, "unknown")
     body = event("issues")
     body["action"] = "edited"
     await runtime.github_event("issues", body, "edited")

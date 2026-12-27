@@ -6,6 +6,8 @@ import json
 
 from aiohttp import web
 
+from .state import QueueFull
+
 
 def github_envelope(value):
     if value.get("type") != "webhook":
@@ -55,6 +57,8 @@ def push_app(cfg, enqueue, github_event, health):
                 raise ValueError("Invalid payload")
             if not enqueue(f"push:{origin}:{key}", origin, text):
                 raise web.HTTPForbidden()
+        except QueueFull:
+            raise web.HTTPServiceUnavailable(headers={"Retry-After": "30"}) from None
         except (KeyError, ValueError, TypeError):
             raise web.HTTPBadRequest() from None
         return web.json_response({"status": "queued"}, status=202)
@@ -79,6 +83,8 @@ def push_app(cfg, enqueue, github_event, health):
                 body,
                 request.headers.get("X-GitHub-Delivery", ""),
             )
+        except QueueFull:
+            raise web.HTTPServiceUnavailable(headers={"Retry-After": "30"}) from None
         except (ValueError, KeyError, TypeError):
             raise web.HTTPBadRequest() from None
         return web.json_response({"status": "accepted"}, status=202)

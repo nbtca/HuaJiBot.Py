@@ -144,7 +144,8 @@ async def test_new_roster_gets_a_fresh_shared_query_and_old_keeps_partial_reply(
 
 
 @pytest.mark.asyncio
-async def test_parallel_queries_keep_live_output_and_merge_matching_targets():
+@pytest.mark.parametrize("bridge", [{}, {"name": "shared"}])
+async def test_parallel_queries_keep_live_output_and_merge_matching_targets(bridge):
     started = asyncio.Barrier(3)
 
     async def players():
@@ -165,7 +166,7 @@ async def test_parallel_queries_keep_live_output_and_merge_matching_targets():
         return []
 
     clients = [
-        SimpleNamespace(config={}, query=players),
+        SimpleNamespace(config=bridge, query=players),
         SimpleNamespace(config={"name": "C"}, query=offline),
         SimpleNamespace(config={}, query=timeout),
     ]

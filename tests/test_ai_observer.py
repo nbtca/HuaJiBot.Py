@@ -1,5 +1,6 @@
 import asyncio
 import importlib.util
+import re
 import sys
 import types
 from pathlib import Path
@@ -79,18 +80,21 @@ def observer(plugin, main):
     )
 
     def make_event(parts, *, origin=GROUP, sender="user", message_id="1"):
+        text = " ".join(p.text for p in parts if isinstance(p, Plain))
         return SimpleNamespace(
             unified_msg_origin=origin,
-            message_str=" ".join(p.text for p in parts if isinstance(p, Plain)),
+            message_str=text,
             message_obj=SimpleNamespace(
-                raw_message={}, message_id=message_id, timestamp=123
+                raw_message={}, message_str=text, message_id=message_id, timestamp=123
             ),
+            get_extra={}.get,
             get_platform_name=lambda: "qq_official",
             get_sender_id=lambda: sender,
             get_sender_name=lambda: "user",
             get_self_id=lambda: "bot",
             get_messages=lambda: parts,
             should_call_llm=Mock(),
+            stop_event=Mock(),
             plain_result=lambda text: text,
             send=AsyncMock(),
         )
@@ -129,6 +133,11 @@ async def test_at_reply_is_isolated_and_suppresses_default_pipeline(observer):
         "command",
         "normalized_command",
         "slash",
+        "raw_slash",
+        "normalized_slash",
+        "plain_slash",
+        "typed_mention",
+        "host_command",
         "unknown_group",
         "bot",
         "ignored_bot",
@@ -156,6 +165,10 @@ async def test_other_events_never_call_ai(observer, case):
         parts = [At("bot"), Plain("hj 帮助")]
     elif case == "slash":
         parts = [At("bot"), Plain("/unknown")]
+    elif case == "plain_slash":
+        parts = [At("bot"), Plain("/other")]
+    elif case == "typed_mention":
+        parts = [At("bot"), Plain("@bot /unknown")]
     elif case == "unknown_group":
         kwargs["origin"] = "unknown"
     elif case == "bot":
@@ -170,6 +183,14 @@ async def test_other_events_never_call_ai(observer, case):
     if case == "normalized_command":
         # AstrBot can strip its configured wake prefix from message_str only.
         e.message_str = "帮助"
+    elif case == "raw_slash":
+        e.message_obj.message_str = "  /你好"
+    elif case == "normalized_slash":
+        e.message_str = "/other"
+    elif case == "plain_slash":
+        e.message_str = e.message_obj.message_str = "other"
+    elif case == "host_command":
+        e.get_extra = {"handlers_parsed_params": {"other_hello": {}}}.get
     elif case == "raw_bot":
         e.message_obj.raw_message = {"author": {"bot": True}}
     elif case == "other_platform":
@@ -180,6 +201,104 @@ async def test_other_events_never_call_ai(observer, case):
     if case in {"disabled", "missing", "ordinary", "command"}:
         plugin.runtime.observe.assert_awaited_once()
         e.should_call_llm.assert_called_once_with(True)
+
+
+@pytest.mark.asyncio
+async def test_only_external_command_filters_prevent_auto_reply(main, observer):
+    plugin, event, At, Plain = observer
+
+    class RegexFilter:
+        pass
+
+    own = SimpleNamespace(
+        handler_module_path=main.__name__, handler_full_name="local", event_filters=[]
+    )
+    other = SimpleNamespace(
+        handler_module_path="external",
+        handler_full_name="other",
+        event_filters=[object()],
+    )
+    e = event([At("bot"), Plain("天气")])
+    e.get_extra = {"activated_handlers": [own, other]}.get
+    other.event_filters.append(RegexFilter())
+    await plugin.observe(e)
+    plugin.context.llm_generate.assert_not_awaited()
+    other.event_filters.pop()
+    await plugin.observe(e)
+    plugin.context.llm_generate.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("origin", [GROUP, "other"])
+@pytest.mark.parametrize("command", ["sid", "new", "help"])
+async def test_host_commands_keep_running_after_wake_prefix_removal(
+    main, observer, command, origin
+):
+    plugin, event, At, Plain = observer
+    e = event([At("bot"), Plain("/" + command)], origin=origin)
+    e.message_str = command
+    host = SimpleNamespace(
+        handler_module_path="builtin", handler_full_name=command, event_filters=[]
+    )
+    e.get_extra = {
+        "activated_handlers": [host],
+        "handlers_parsed_params": {command: {}},
+    }.get
+    plugin.dispatch = AsyncMock()
+    if main.UnknownQQSlashCommand().filter(e, {}):
+        await plugin.ignore_unknown_slash(e)
+    await plugin.observe(e)
+    await plugin.on_command(e)
+    e.stop_event.assert_not_called()
+    if origin != GROUP:
+        e.should_call_llm.assert_not_called()
+    plugin.runtime.observe.assert_not_awaited()
+    plugin.dispatch.assert_not_awaited()
+    plugin.context.llm_generate.assert_not_awaited()
+    e.send.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_unknown_slash_suppresses_fallback_without_stopping_plugins(
+    main, observer
+):
+    plugin, event, At, Plain = observer
+    e = event([At("bot"), Plain("/unknown")], origin="other")
+    e.message_str = "unknown"
+    e.get_platform_name = lambda: "qq_official_webhook"
+    assert main.UnknownQQSlashCommand().filter(e, {})
+    await plugin.ignore_unknown_slash(e)
+    e.should_call_llm.assert_called_once_with(True)
+    e.stop_event.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("/reset", ("reset", "")),
+        ("/codexreset", ("reset", "")),
+        ("/ai hello", ("ai", "hello")),
+        ("/问 你好", ("ai", "你好")),
+    ],
+)
+async def test_explicit_command_dispatches_once_without_auto_ai(
+    main, observer, text, expected
+):
+    plugin, event, At, Plain = observer
+    e = event([At("bot"), Plain(text)])
+    e.message_str = text[1:]
+    if text == "/reset":
+        e.get_extra = {"handlers_parsed_params": {"builtin_reset": {}}}.get
+    plugin.dispatch = AsyncMock(return_value=None)
+    assert re.match(main.PATTERN, text) and re.match(main.PATTERN, e.message_str)
+    assert not main.UnknownQQSlashCommand().filter(e, {})
+    await plugin.observe(e)
+    await plugin.on_command(e)
+    plugin.dispatch.assert_awaited_once_with(*expected, e)
+    plugin.context.llm_generate.assert_not_awaited()
+    e.stop_event.assert_called_once()
+    e.should_call_llm.assert_called_with(True)
 
 
 @pytest.mark.asyncio

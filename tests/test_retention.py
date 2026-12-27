@@ -7,6 +7,27 @@ DAY = 86400
 NOW = datetime.fromisoformat("2026-12-26T00:30:00+08:00").timestamp()
 
 
+def test_failed_content_expires_without_releasing_deduplication_key(tmp_path):
+    store = State(tmp_path / "state.db")
+    try:
+        with patch("time.time", return_value=NOW):
+            store.accept("sample", "group", "private", NOW, {"image": "card.png"})
+            store.retry("sample:0", 3)
+        with patch("time.time", return_value=NOW + 89 * DAY):
+            store.prune(0)
+            assert "card.png" in store.card_paths()
+        with patch("time.time", return_value=NOW + 91 * DAY):
+            store.prune(0)
+            assert not store.card_paths()
+            assert store.db.execute("SELECT text,status FROM queue").fetchone() == (
+                "",
+                "failed",
+            )
+            assert store.get("accepted:sample")
+    finally:
+        store.close()
+
+
 def test_legacy_marker_gets_a_full_retention_window_after_upgrade(tmp_path):
     path = tmp_path / "state.db"
     store = State(path)

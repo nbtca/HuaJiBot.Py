@@ -62,40 +62,44 @@ function check(value, label) {
   wrapper.append(element, document.createTextNode(label));
   return wrapper;
 }
+// Route selections refer to rows while editing. Names are only keys on the wire.
+let nextGroupId = 0;
 function groupNames() {
-  return [...$("github-groups").rows].map((row) => row.cells[0].firstElementChild.value).filter(Boolean);
+  return new Map([...$("github-groups").rows].map((row) => [
+    row.dataset.groupId, row.cells[0].firstElementChild.value.trim(),
+  ]));
 }
-function refreshRoutes(renameFrom, renameTo) {
+function routeOptions(select, groups, current = select.value) {
+  select.replaceChildren(new Option("选择分组", ""));
+  for (const [id, name] of groups) {
+    if (name || id === current) select.add(new Option(name || "分组名待填写", id));
+  }
+  select.value = groups.has(current) ? current : "";
+}
+function refreshRoutes() {
+  const groups = groupNames();
   for (const select of $("github-routes").querySelectorAll("select")) {
-    const current = select.value === renameFrom ? renameTo : select.value;
-    const names = groupNames();
-    select.replaceChildren(new Option("选择分组", ""));
-    for (const name of names) select.add(new Option(name, name));
-    if (current && !names.includes(current)) select.add(new Option(`${current}（分组不存在）`, current));
-    select.value = current || "";
+    routeOptions(select, groups);
   }
 }
 function addGroup(name = "", targets = []) {
   const row = document.createElement("tr");
+  row.dataset.groupId = String(++nextGroupId);
   const field = cell(row, input(name, "GitHub 分组名称"));
   cell(row, targetsInput(targets, "GitHub 分组目标"), "target");
-  field.addEventListener("input", () => {
-    refreshRoutes(field.dataset.previous || "", field.value);
-    field.dataset.previous = field.value;
-  });
-  field.dataset.previous = name;
+  field.addEventListener("input", refreshRoutes);
   remove(row, refreshRoutes);
   $("github-groups").append(row);
+  return row.dataset.groupId;
 }
-function addRoute(repo = "", group = "") {
+function addRoute(repo = "", groupId = "", groups = groupNames()) {
   const row = document.createElement("tr");
   cell(row, input(repo, "GitHub 仓库全名"));
   const select = cell(row, document.createElement("select"));
   select.setAttribute("aria-label", "GitHub 仓库分组");
-  select.add(new Option(group, group));
+  routeOptions(select, groups, groupId);
   remove(row);
   $("github-routes").append(row);
-  refreshRoutes();
 }
 function addCalendar(rule = { session: "", mode: "all", keywords: [] }) {
   const row = document.createElement("tr");
@@ -169,8 +173,10 @@ function render(data) {
   snapshot = data;
   const rules = data.rules;
   $("github-groups").replaceChildren(); $("github-routes").replaceChildren();
-  for (const [name, targets] of Object.entries(rules.github.groups)) addGroup(name, targets);
-  for (const [repo, group] of Object.entries(rules.github.routes)) addRoute(repo, group);
+  const groupIds = new Map();
+  for (const [name, targets] of Object.entries(rules.github.groups)) groupIds.set(name, addGroup(name, targets));
+  const names = groupNames();
+  for (const [repo, group] of Object.entries(rules.github.routes)) addRoute(repo, groupIds.get(group), names);
   $("calendar-groups").replaceChildren();
   for (const group of rules.calendar.groups) addCalendar(group);
   toggle("calendar-enabled", rules.calendar.enabled);
@@ -211,7 +217,12 @@ function dictionary(rows, keyIndex, getValue) {
 }
 function collect() {
   const groups = dictionary($("github-groups").rows, 0, (row) => splitList(row.cells[1].firstElementChild.value));
-  const routes = dictionary($("github-routes").rows, 0, (row) => row.cells[1].firstElementChild.value);
+  const names = groupNames();
+  const routes = dictionary($("github-routes").rows, 0, (row) => {
+    const name = names.get(row.cells[1].firstElementChild.value);
+    if (!name) throw new Error(`请为仓库 ${row.cells[0].firstElementChild.value} 选择有效分组`);
+    return name;
+  });
   return {
     github: { groups, routes },
     calendar: { enabled: $("calendar-enabled").checked,

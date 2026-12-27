@@ -1,6 +1,8 @@
 """Offline regressions for notification delivery, scheduling and shutdown."""
 
 import asyncio
+import hmac
+import json
 import sqlite3
 from contextlib import suppress
 from datetime import datetime, timedelta
@@ -9,9 +11,11 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 import pytest_asyncio
+from aiohttp.test_utils import TestClient, TestServer
 from huaji_port.huaji.runtime import Runtime
 from huaji_port.huaji.scheduler import CalendarReminders
 from huaji_port.huaji.services import TZ
+from huaji_port.huaji.webhooks import push_app
 from icalendar import Calendar
 
 pytestmark = pytest.mark.asyncio
@@ -245,3 +249,47 @@ async def test_failed_send_cannot_resurrect_unbound_notification(bot):
     await bot.delivery_once()
     assert bot.store.counts() == {"cancelled": 1}
     assert bot.store.next_due() is None
+
+
+@pytest.mark.parametrize("path", ["/push", "/github"])
+async def test_webhook_queue_pressure_is_retryable(bot, path):
+    secret = "s" * 24
+    cfg = {"enabled": True, "token": secret, "github_secret": secret}
+    bot.config["github"] = {"enabled": True, "groups": {"default": [A]}}
+    app = push_app(cfg, bot.enqueue, bot.github_event, bot.health.handle)
+    body = {"id": "1", "session": A, "text": "hello"}
+    if path == "/github":
+        body = {
+            "repository": {
+                "full_name": "org/repo",
+                "private": False,
+                "default_branch": "main",
+            },
+            "sender": {"login": "user"},
+            "ref": "refs/heads/main",
+            "commits": [
+                {"id": "abcdef123", "message": "Update", "modified": ["src/app.py"]}
+            ],
+        }
+    raw = json.dumps(body).encode()
+    headers = {
+        "Authorization": "Bearer " + secret,
+        "X-GitHub-Event": "push",
+        "X-GitHub-Delivery": "1",
+        "X-Hub-Signature-256": "sha256="
+        + hmac.digest(secret.encode(), raw, "sha256").hex(),
+    }
+    with bot.store.db as db:
+        db.executemany(
+            "INSERT INTO queue(id,origin,text,due,created) VALUES (?,'other','x',0,0)",
+            ((str(i),) for i in range(1000)),
+        )
+    async with TestClient(TestServer(app)) as client:
+        async with client.post(path, data=raw, headers=headers) as response:
+            assert response.status == 503
+            assert int(response.headers["Retry-After"]) > 0
+        bot.store.finish("0", "sent")
+        for _ in range(2):  # Retry and duplicate when full again.
+            async with client.post(path, data=raw, headers=headers) as response:
+                assert response.status == 202
+        assert bot.store.counts() == {"pending": 1000, "sent": 1}

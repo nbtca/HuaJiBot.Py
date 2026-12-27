@@ -433,3 +433,110 @@ async def test_competing_drains_and_late_send_failure_cannot_revive_unbound_row(
     deliver.assert_awaited_once()
     assert queue.counts() == {"cancelled": 1}
     assert "private" not in str(log.call_args)
+
+
+@pytest.mark.asyncio
+async def test_confirmation_retries_preserve_send_budget_and_part_order(
+    queue, monkeypatch
+):
+    now = 100
+    monkeypatch.setattr(state, "time", SimpleNamespace(time=lambda: now))
+    deliver = AsyncMock(return_value="sent")
+    outbox = Outbox(queue, lambda _: True, deliver, Mock())
+    outbox.enqueue("batch", "group", "x" * 2500 + "tail", 0)
+    queue.retry("batch:0", 2)  # Only one send attempt left.
+    now = queue.next_due()
+    outbox.enqueue("other", "group", "unrelated", 0)
+    queue.db.execute("""CREATE TEMP TRIGGER reject_completion
+        BEFORE UPDATE OF status ON queue WHEN NEW.status='sent' AND NEW.id='batch:0'
+        BEGIN SELECT RAISE(ABORT, 'completion failed'); END""")
+    assert await outbox.once()
+    assert queue.next()[0] == "other:0"
+    assert await outbox.once()
+    for _ in range(3):
+        assert queue.next() is None and queue.next_due() > now
+        now = queue.next_due()
+        assert queue.next()[3] == 2
+        assert await outbox.once()
+    queue.db.execute("DROP TRIGGER reject_completion")
+    now = queue.next_due()
+    assert sum(await asyncio.gather(*(outbox.once() for _ in range(3)))) == 2
+    assert [call.args[0] for call in deliver.await_args_list] == [
+        "batch:0",
+        "other:0",
+        "batch:1",
+    ]
+    assert queue.counts() == {"sent": 3}
+
+
+@pytest.mark.asyncio
+async def test_cancelled_confirmation_cannot_acknowledge_reused_key(queue, monkeypatch):
+    now = 100
+    monkeypatch.setattr(state, "time", SimpleNamespace(time=lambda: now))
+    deliver = AsyncMock(return_value="sent")
+    outbox = Outbox(queue, lambda _: True, deliver, Mock())
+    outbox.enqueue("local", "group", "old", 0, retain_key=False)
+    with monkeypatch.context() as patch:
+        patch.setattr(queue, "finish", Mock(side_effect=sqlite3.OperationalError))
+        assert await outbox.once()
+    queue.unbind("group")
+    now += 8 * 86400
+    queue.prune(0)
+    outbox.enqueue("local", "group", "new", 0, retain_key=False)
+    assert await outbox.once()
+    assert [call.args[2] for call in deliver.await_args_list] == ["old", "new"]
+
+
+@pytest.mark.asyncio
+async def test_cancelled_dependency_retries_but_worker_cancellation_propagates(queue):
+    started = asyncio.Event()
+
+    async def deliver(key, *args):
+        future = asyncio.get_running_loop().create_future()
+        if key == "downstream:0":
+            future.cancel()
+        else:
+            started.set()
+        await future
+
+    outbox = Outbox(queue, lambda _: True, deliver, Mock())
+    outbox.enqueue("downstream", "group", "retry", 0)
+    outbox.enqueue("host", "group", "keep", 0)
+    assert await outbox.once()
+    assert queue.next()[0] == "host:0"
+    worker = asyncio.create_task(outbox.run())
+    try:
+        await asyncio.wait_for(started.wait(), 1)
+    finally:
+        worker.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await worker
+    assert queue.next() == ("host:0", "group", "keep", 0)
+    queue.finish("host:0", "cancelled")
+    assert queue.next() is None and queue.next_due() > time.time()
+    assert queue.db.execute(
+        "SELECT attempts FROM queue WHERE id='downstream:0'"
+    ).fetchone() == (1,)
+
+
+@pytest.mark.asyncio
+async def test_failed_confirmation_and_retry_write_back_off_without_resending(queue):
+    deliver = AsyncMock(return_value="sent")
+    failed = asyncio.Event()
+    outbox = Outbox(queue, lambda _: True, deliver, lambda _: failed.set())
+    outbox.enqueue("event", "group", "first")
+    queue.db.execute("""CREATE TEMP TRIGGER reject_all BEFORE UPDATE ON queue
+        BEGIN SELECT RAISE(ABORT, 'unwritable'); END""")
+    worker = asyncio.create_task(outbox.run())
+    try:
+        await asyncio.wait_for(failed.wait(), 1)
+        queue.db.execute("DROP TRIGGER reject_all")
+        outbox.enqueue("other", "group", "second")
+        await asyncio.sleep(0.05)
+        assert queue.next()[0] == "event:0"
+    finally:
+        worker.cancel()
+        await asyncio.gather(worker, return_exceptions=True)
+    assert await outbox.once()
+    deliver.assert_awaited_once()
+    assert queue.next()[0] == "other:0"

@@ -79,14 +79,39 @@ class Summaries:
     def config(self):
         return self._config()
 
-    async def ask(self, origin, instructions, text):
+    def consent(self, origin, allowed, *, scheduled=False):
+        """Bind this request to one uninterrupted subscription for this group."""
+        generation = self.config.get("_consent_generation", {}).get(origin, 0)
+        schedule = self.config.get("_schedule_generation", 0)
+
+        def authorized():
+            cfg = self.config
+            return (
+                allowed(origin)
+                and cfg.get("enabled")
+                and origin in cfg.get("sessions", ())
+                and (
+                    not scheduled
+                    or (
+                        cfg.get("scheduled")
+                        and cfg.get("_schedule_generation", 0) == schedule
+                    )
+                )
+                and cfg.get("_consent_generation", {}).get(origin, 0) == generation
+            )
+
+        return authorized
+
+    async def ask(self, origin, instructions, text, authorized):
+        if authorized is not None and not authorized():
+            raise SummaryError("总结授权已失效")
         prompt = self.config.get("system_prompt", PROMPT) + "\n" + instructions
         answer = await self.llm(origin, text, prompt)
         if not answer.strip():
             raise SummaryError("AI 返回了空总结")
         return answer
 
-    async def generate(self, origin, day):
+    async def generate(self, origin, day, *, authorized=None):
         if origin in self.busy:
             raise SummaryError("上一条总结仍在进行中")
         self.busy.add(origin)
@@ -104,12 +129,12 @@ class Summaries:
                     minimum,
                 ):
                     return None
-                summary = await self.pipeline(origin, rows, day)
+                summary = await self.pipeline(origin, rows, day, authorized)
                 return f"📊 每日聊天总结 ({day})\n{summary.strip()}"
         finally:
             self.busy.discard(origin)
 
-    async def pipeline(self, origin, rows, day):
+    async def pipeline(self, origin, rows, day, authorized):
         parts = chunks(
             rows,
             self.config.get("max_prompt_chars", 20000),
@@ -119,12 +144,14 @@ class Summaries:
         if not parts:
             raise SummaryError("没有可总结的消息")
         if len(parts) == 1:
-            return await self.ask(origin, BRIEF, parts[0])
-        answers = [await self.ask(origin, PART, part) for part in parts]
+            return await self.ask(origin, BRIEF, parts[0], authorized)
+        answers = [await self.ask(origin, PART, part, authorized) for part in parts]
         for _ in range(MAX_MERGE_ROUNDS):
             batches = merge_batches(answers, day)
             instructions = BRIEF if len(batches) == 1 else MERGE
-            merged = [await self.ask(origin, instructions, b) for b in batches]
+            merged = [
+                await self.ask(origin, instructions, b, authorized) for b in batches
+            ]
             if len(merged) == 1:
                 return merged[0]
             answers = merged
@@ -160,7 +187,10 @@ class Summaries:
 
     def failures(self, now, outbox):
         """Count unresolved generation failures before the next scheduled run."""
-        return sum(retry is not None for *_, retry in self._summary_jobs(now, outbox))
+        return sum(
+            retry is not None and origin not in self.busy
+            for _, _, origin, _, retry in self._summary_jobs(now, outbox)
+        )
 
     async def tick(self, now, outbox, log):
         cfg = self.config
@@ -168,29 +198,44 @@ class Summaries:
         for start, day, origin, key, retry in self._summary_jobs(now, outbox):
             if retry is not None and (not retry or now.timestamp() < retry):
                 continue
-            if origin not in self._summary_sessions() or origin in self.busy:
+            authorized = self.consent(origin, outbox.allowed, scheduled=True)
+            if not authorized() or origin in self.busy:
                 continue
             try:
                 attempt = self.store.get(key + ":attempts", 0) + 1
             except (TypeError, ValueError) as exc:
                 log(f"Invalid summary counter: {type(exc).__name__}")
                 continue
-            if attempt > limit:
+            # A revoked job loses its retry marker. Reopening within the same
+            # scheduled hour must not start that day's work a second time.
+            if attempt > limit or (attempt > 1 and retry is None):
                 continue
-            self.store.set(key + ":attempts", attempt)
+            # Reserve the attempt and its recovery marker in one transaction.
+            # Cancellation or process death must leave a bounded retry after the hour.
+            self.store.set_many(
+                {
+                    key + ":attempts": attempt,
+                    key + ":retry": now.timestamp() if attempt < limit else 0,
+                }
+            )
             try:
-                text = await self.generate(origin, day)
-                if origin not in self._summary_sessions() or not outbox.allowed(origin):
+                text = await self.generate(origin, day, authorized=authorized)
+                if not authorized():
+                    self.store.delete(key + ":retry")
                     continue
                 if text:
                     outbox.enqueue(key, origin, text, updates={key + ":done": True})
                 else:
                     self.store.set(key + ":done", True)
-                if retry is not None:
-                    self.store.delete(key + ":retry")
+                self.store.delete(key + ":retry")
             except asyncio.CancelledError:
+                if not authorized():
+                    self.store.delete(key + ":retry")
                 raise
             except Exception as exc:
+                if not authorized():
+                    self.store.delete(key + ":retry")
+                    continue
                 deadline = start + timedelta(days=1)
                 # Retry once promptly, then spread the budget over the remaining day.
                 due = (

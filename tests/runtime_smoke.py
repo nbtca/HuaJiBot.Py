@@ -67,12 +67,13 @@ async def check():
         return SimpleNamespace(
             message_str=text,
             unified_msg_origin=origin,
-            message_obj=SimpleNamespace(message_id=message_id),
+            message_obj=SimpleNamespace(message_id=message_id, message_str=text),
+            get_extra={}.get,
             get_platform_name=lambda: "qq_official",
             get_sender_id=lambda: sender,
             get_self_id=lambda: "bot",
-            should_call_llm=lambda value: None,
-            stop_event=lambda: None,
+            should_call_llm=Mock(),
+            stop_event=Mock(),
             plain_result=lambda text: MessageEventResult().message(text),
             make_result=MessageEventResult,
             send=AsyncMock(),
@@ -109,6 +110,14 @@ async def check():
         e = event("帮助", "b", origin="other:GroupMessage:test")
         await plugin.on_command(e)
         e.send.assert_not_awaited()
+        e.stop_event.assert_not_called()
+        e = event("/sid", "sid", origin="other:GroupMessage:test")
+        e.message_str = "sid"
+        e.get_extra = {"handlers_parsed_params": {"builtin_sid": {}}}.get
+        assert module.UnknownQQSlashCommand().filter(e, config)
+        await plugin.ignore_unknown_slash(e)
+        e.stop_event.assert_not_called()
+        e.should_call_llm.assert_not_called()
         e = event("公告 test", "c")
         await plugin.on_command(e)
         assert "管理员" in text_of(e)
@@ -144,13 +153,29 @@ async def check():
             mock = AsyncMock(side_effect=[outcome])
             with patch.object(plugin.runtime.summary, "generate", mock):
                 await plugin.on_command(e)
-            mock.assert_awaited_once_with("bot:GroupMessage:test", day)
+            mock.assert_awaited_once()
+            assert mock.await_args.args == ("bot:GroupMessage:test", day)
+            assert mock.await_args.kwargs["authorized"]()
             sent = [c.args[0] for c in e.send.await_args_list]
             assert [r.get_plain_text() for r in sent] == [
                 f"收到，正在总结 {day} 的聊天记录…",
                 expected,
             ]
             assert all(r.use_markdown_ is False for r in sent)
+        e = event("总结", "summary-revoke")
+        e.plain_result = AstrMessageEvent.plain_result.__get__(e)
+
+        async def revoke_after_first_part(reply):
+            if reply.get_plain_text().startswith("x"):
+                plugin.config["summary"]["sessions"] = []
+
+        e.send.side_effect = revoke_after_first_part
+        with patch.object(
+            plugin.runtime.summary, "generate", AsyncMock(return_value="x" * 4000)
+        ):
+            await plugin.on_command(e)
+        assert e.send.await_count == 2  # acknowledgement, then the first part only
+        plugin.config["summary"]["sessions"] = ["bot:GroupMessage:test"]
         plugin.config["summary"]["provider_id"] = "summary-provider"
         await plugin.runtime.summary.llm("bot:GroupMessage:test", "text", "prompt")
         assert (

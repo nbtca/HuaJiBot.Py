@@ -7,6 +7,7 @@ import pytest
 import pytest_asyncio
 from huaji_port.huaji.configuration import normalize
 from huaji_port.huaji.runtime import Runtime
+from huaji_port.huaji.transports import FeedStatus
 
 ORIGIN = "bot:GroupMessage:secret"
 
@@ -46,15 +47,82 @@ async def bot(tmp_path, gateway, unused_tcp_port):
         await runtime.close()
 
 
-async def probe(bot, status):
+async def probe(bot, status, path="healthz"):
     port = bot.config["push_api"]["port"]
     async with aiohttp.ClientSession() as client:
-        async with client.get(f"http://127.0.0.1:{port}/healthz") as response:
+        async with client.get(f"http://127.0.0.1:{port}/{path}") as response:
             assert response.status == status
             body = await response.json()
             assert "private" not in str(body)
             assert "secret" not in str(body)
             return body
+
+
+@pytest.mark.asyncio
+async def test_ready_requires_active_workers_but_ignores_business_failures(
+    bot, gateway
+):
+    assert "workers_not_ready" in (await probe(bot, 503, "readyz"))["problems"]
+    bot.enqueue("old", ORIGIN, "private")
+    bot.store.retry("old:0", 3)
+    bot.config["tickets_enabled"] = True
+    await bot.start()
+    assert "delivery_failed" in (await probe(bot, 503))["problems"]
+    assert (await probe(bot, 200, "readyz"))["tickets_api"] == "v3"
+    bot.config["tickets_url"] = "https://secret.invalid/private"
+    assert (await probe(bot, 200, "readyz"))["tickets_api"] == "custom"
+    gateway._active_websockets.clear()
+    assert "qq_offline" in (await probe(bot, 503, "readyz"))["problems"]
+
+
+@pytest.mark.asyncio
+async def test_feed_alarms_respect_grace_period_and_recover(bot):
+    status = FeedStatus()
+    now = status.offline_since
+    bot.config["calendar_enabled"] = True
+    feed = SimpleNamespace(status=status, socket=None)
+    bot.github_client = bot.nsq_consumer = feed
+    bot.bridges.append(feed)
+    assert not bot.health.report(now + 179)["problems"]
+    report = bot.health.report(now + 601)
+    assert set(report["problems"]) == {
+        "github_offline",
+        "minecraft_0_offline",
+        "nsq_offline",
+        "calendar_stale",
+    }
+    assert report["upstreams"]["github"]["offline_since"] == now
+    feed.socket = SimpleNamespace(closed=False)
+    status.connected(now + 610)
+    bot.calendar.last_success_at = now + 610
+    assert not bot.health.report(now + 641)["problems"]
+    feed.socket.closed = True
+    bot.health.report(now + 642)
+    assert "github_offline" in bot.health.report(now + 822)["problems"]
+
+
+@pytest.mark.asyncio
+async def test_repeated_brief_connections_do_not_reset_grace_period(bot):
+    status = FeedStatus()
+    now = status.offline_since
+    bot.nsq_consumer = SimpleNamespace(status=status)
+    for elapsed in range(10, 200, 20):
+        status.connected(now + elapsed)
+        status.disconnected(now + elapsed + 1)
+    assert "nsq_offline" in bot.health.report(now + 200)["problems"]
+    status.connected(now + 210)
+    assert not bot.health.report(now + 241)["problems"]
+    status.disconnected(now + 242)
+    assert not bot.health.report(now + 243)["problems"]
+
+
+@pytest.mark.asyncio
+async def test_queued_summary_checks_subscription_at_delivery(bot):
+    bot.config["summary"].update(enabled=True, sessions=[ORIGIN])
+    bot.enqueue("summary:2026-12-20:" + ORIGIN, ORIGIN, "private")
+    bot.config["summary"]["sessions"] = []
+    await bot.delivery_once()
+    assert bot.store.counts() == {"cancelled": 1}
 
 
 @pytest.mark.asyncio

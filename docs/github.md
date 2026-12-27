@@ -1,6 +1,8 @@
 # GitHub 通知
 
-`github.enabled` 开启后，可通过 `github.address` 和 `github.token` 连接原 ServerlessMQ，也可使用下文的签名 Webhook 入口。`routes` 把仓库全名映射到推送分组，`groups` 填写目标群的完整 UMO。私有仓库需要明确路由，公开仓库可使用 `default` 分组。
+`github.enabled` 开启后，可通过 `github.address` 和 `github.token` 连接原 ServerlessMQ，也可使用下文的签名 Webhook 入口。`routes` 把仓库全名映射到推送分组，`groups` 填写目标群的完整 UMO。仅当仓库明确公开且可见性字段一致时才使用 `default` 分组。私有、内部及可见性未知的仓库都需要明确路由。面板按分组行跟踪路由，删除分组后即使新建同名分组也要重新选择目标。
+
+队列满时，HTTP 入口返回 503 和 `Retry-After: 30`，调用方应保持原事件 ID 重试。MQ 入口将未入队目标的通知暂存到本地数据库，每分钟尝试入队，恢复时复核原目标的路由与白名单。暂存达到 1000 条后暂停读取下一帧。MQ 协议无法保证断线期间的事件重放。
 
 恢复的默认筛选规则与 .NET 版一致。push 只广播默认分支，忽略机器人账号、空推送，以及仅修改根目录隐藏文件或 `.github/` 自动化配置的推送。`.vitepress/`、`.storybook/` 等点目录中的应用源码会正常推送。issues 广播 opened、closed、reopened，issue_comment 广播 created。PR 合并卡片显示合并编号与标题、最多 5 条提交及剩余数量。
 

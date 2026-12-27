@@ -29,7 +29,7 @@ HELP = """【日常查询】
 • 总结 [今天|昨天|前天] (summary)：生成群聊总结，默认昨天
 • 问 <问题> / ai <问题>：向 AI 提问
 • 早报：查看橘鸦 AI 早报
-• /reset：查看 Tibo 最新的 Codex 额度重置公告
+• /codexreset 或 /reset：查看 Tibo 最新的 Codex 额度重置公告
 
 【管理与其他】
 • 公告 <内容> (announce)：发布本群文本公告（仅管理员）
@@ -39,7 +39,7 @@ HELP = """【日常查询】
 直接发送命令即可，也支持 / 前缀。"""
 
 MINECRAFT_HELP = """【Minecraft】
-• /reset：查看 Tibo 最新的 Codex 额度重置公告
+• /codexreset 或 /reset：查看 Tibo 最新的 Codex 额度重置公告
 • 查询 (mc)：查看服务器在线玩家与状态
 • 事件 (events)：查看游戏事件转发开关
 • 事件 <加入|聊天|死亡|进度> <开|关>：开关游戏事件（仅管理员）
@@ -125,7 +125,9 @@ class Commands:
             return self.events(argument, origin, sender)
         if command == "summary":
             cfg = self.config["summary"]
-            if not cfg["enabled"] or origin not in cfg["sessions"]:
+            summary = self.runtime.summary
+            authorized = summary.consent(origin, self.runtime.allowed)
+            if not authorized():
                 return None
             days = {"": 1, "昨天": 1, "今天": 0, "前天": 2}
             if argument not in days:
@@ -133,12 +135,21 @@ class Commands:
             day = datetime.now(TZ).date() - timedelta(days=days[argument])
             if reply_text:
                 await reply_text(f"收到，正在总结 {day} 的聊天记录…")
+                if not authorized():
+                    return None
             try:
-                result = await self.runtime.summary.generate(origin, day)
+                result = await summary.generate(origin, day, authorized=authorized)
             except TimeoutError:
-                return f"总结超时（{cfg['timeout_seconds']}s），请稍后再试"
+                result = f"总结超时（{cfg['timeout_seconds']}s），请稍后再试"
             except SummaryError as exc:
-                return f"总结失败：{exc}"
+                result = f"总结失败：{exc}"
+            except Exception:
+                # The outer command handler would otherwise send an error reply.
+                if not authorized():
+                    return None
+                raise
+            if not authorized():
+                return None
             return result or "该日消息数量不足，未生成总结"
         if command == "announce":
             if sender not in self.config.get("admin_ids", []):

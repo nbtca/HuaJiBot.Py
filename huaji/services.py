@@ -5,7 +5,7 @@ import json
 import re
 import time
 from collections import OrderedDict
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from datetime import time as dt_time
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -19,6 +19,7 @@ from .shared_io import SharedTasks, read_limited
 
 TZ = ZoneInfo("Asia/Shanghai")
 _MAX_DOWNLOADS = 8
+_MAX_JAVA_QUERIES = 4
 _CACHE_ENTRIES = 100
 _CACHE_BYTES = 16 * 1024 * 1024
 CALENDAR_REFRESH = 240
@@ -92,11 +93,9 @@ def occurrences(cal, start, end):
     for event in expand_calendar(cal, start, end):
         if not notification_allowed(event):
             continue
-        value = event.decoded("DTSTART")
-        begin = local_datetime(value)
-        finish = local_datetime(event.decoded("DTEND", value))
-        if begin < end and (finish > start or finish == begin >= start):
-            rows.append((begin, finish, event))
+        begin = local_datetime(event.decoded("DTSTART"))
+        finish = local_datetime(event.decoded("DTEND"))
+        rows.append((begin, finish, event))
     rows.sort(key=lambda row: row[0])
     return rows
 
@@ -184,18 +183,65 @@ def detail_text(cal, now, index, weeks=1):
     return f"#{index} {event_block(rows[index - 1], now)}"
 
 
+def _recurrence(rule, seed):
+    if not isinstance(seed, datetime):
+        seed = datetime.combine(seed, dt_time.min)
+    if seed.tzinfo is None:
+        seed = seed.replace(tzinfo=TZ)
+    # dateutil requires an aware UNTIL for an aware seed. Interpret floating
+    # limits in the event's own zone, without modifying the shared calendar.
+    if values := rule.get("UNTIL"):
+        until = values[0] if isinstance(values, (list, tuple)) else values
+        if not isinstance(until, datetime):
+            until = datetime.combine(until, dt_time.max)
+        if until.tzinfo is None:
+            rule = rule.copy()
+            rule["UNTIL"] = [until.replace(tzinfo=seed.tzinfo).astimezone(UTC)]
+    return rrulestr(rule.to_ical().decode(), dtstart=seed)
+
+
+def _starts(event, seed, duration, start_window, end_window):
+    dates = {local_datetime(seed)}
+    if event.get("RECURRENCE-ID"):
+        return dates
+    if event.get("RRULE"):
+        for index, occurrence in enumerate(_recurrence(event["RRULE"], seed)):
+            occurrence = local_datetime(occurrence)
+            if index >= 20000:
+                raise ValueError("重复日程过于密集，无法在限制内展开")
+            if occurrence >= end_window:
+                break
+            if occurrence + duration >= start_window:
+                dates.add(occurrence)
+    for field, remove in (("RDATE", False), ("EXDATE", True)):
+        props = event.get(field, [])
+        if not isinstance(props, list):
+            props = [props]
+        for prop in props:
+            for item in prop.dts:
+                value = local_datetime(item.dt)
+                if remove:
+                    dates.discard(value)
+                else:
+                    dates.add(value)
+    return dates
+
+
 def expand_calendar(cal, start_window, end_window):
-    """Expand bounded RFC5545 recurrence, including EXDATE/RDATE and overrides."""
-    source = list(cal.walk("VEVENT"))
+    """Expand occurrences overlapping [start_window, end_window), including overrides."""
+    events = []
     overrides = {}
-    for event in source:
+    for event in cal.walk("VEVENT"):
         if event.get("RECURRENCE-ID"):
             overrides[
                 (str(event.get("UID")), local_datetime(event.decoded("RECURRENCE-ID")))
             ] = event
+        else:
+            events.append(event)
+    events.extend(overrides.values())
     result = []
-    for event in source:
-        if event.get("RECURRENCE-ID") or not event.get("DTSTART"):
+    for event in events:
+        if not event.get("DTSTART"):
             continue
         seed = event.decoded("DTSTART")
         all_day = not isinstance(seed, datetime)
@@ -204,52 +250,23 @@ def expand_calendar(cal, start_window, end_window):
         duration = event.decoded("DURATION", end - start)
         if all_day and not duration:
             duration = timedelta(days=1)
-        dates = {start}
-        if event.get("RRULE"):
-            if all_day:
-                seed = datetime.combine(seed, dt_time.min)
-            elif seed.tzinfo is None:
-                seed = seed.replace(tzinfo=TZ)
-            rule = rrulestr(event["RRULE"].to_ical().decode(), dtstart=seed)
-            for index, occurrence in enumerate(rule):
-                occurrence = local_datetime(occurrence)
-                if index >= 20000:
-                    raise ValueError("重复日程过于密集，无法在限制内展开")
-                if occurrence > end_window:
-                    break
-                if occurrence + duration >= start_window:
-                    dates.add(occurrence)
-        for field, remove in (("RDATE", False), ("EXDATE", True)):
-            props = event.get(field, [])
-            if not isinstance(props, list):
-                props = [props]
-            for prop in props:
-                for item in prop.dts:
-                    value = local_datetime(item.dt)
-                    if remove:
-                        dates.discard(value)
-                    else:
-                        dates.add(value)
-        for occurrence in dates:
-            if (str(event.get("UID")), occurrence) in overrides:
+        for occurrence in _starts(event, seed, duration, start_window, end_window):
+            if (
+                not event.get("RECURRENCE-ID")
+                and (str(event.get("UID")), occurrence) in overrides
+            ):
                 continue
-            if occurrence > end_window or occurrence + duration < start_window:
+            finish = occurrence + duration
+            if occurrence >= end_window or not (
+                finish > start_window or finish == occurrence >= start_window
+            ):
                 continue
             instance = event.copy()
-            instance.pop("DTSTART", None)
-            instance.pop("DTEND", None)
+            for field in ("DTSTART", "DTEND", "DURATION"):
+                instance.pop(field, None)
             instance.add("DTSTART", occurrence.date() if all_day else occurrence)
-            instance.add(
-                "DTEND",
-                (occurrence + duration).date() if all_day else occurrence + duration,
-            )
+            instance.add("DTEND", finish.date() if all_day else finish)
             result.append(instance)
-    for event in overrides.values():
-        if (
-            event.get("DTSTART")
-            and start_window <= local_datetime(event.decoded("DTSTART")) <= end_window
-        ):
-            result.append(event)
     return result
 
 
@@ -261,6 +278,8 @@ class Services:
         self._cache_bytes = 0
         self._lifecycle = asyncio.Lock()
         self._downloads = asyncio.Semaphore(_MAX_DOWNLOADS)
+        self._java_queries = asyncio.Semaphore(_MAX_JAVA_QUERIES)
+        self._closed = False
         self.inflight = SharedTasks()
         self.parsed = None
 
@@ -270,9 +289,11 @@ class Services:
                 self.http = aiohttp.ClientSession(
                     timeout=aiohttp.ClientTimeout(total=15)
                 )
+                self._closed = False
 
     async def close(self):
         async with self._lifecycle:
+            self._closed = True
             http, self.http = self.http, None
             try:
                 await self.inflight.cancel_all()
@@ -349,6 +370,9 @@ class Services:
                 ),
                 return_exceptions=True,
             )
+            for result in results:
+                if isinstance(result, asyncio.CancelledError):
+                    raise result
             return "\n".join(
                 f"{target['name']}\n状态查询失败（{type(result).__name__}）"
                 if isinstance(result, Exception)
@@ -371,8 +395,11 @@ class Services:
         address = target["address"].strip()
         status = None
         try:
-            server = await JavaServer.async_lookup(address, timeout=5)
-            status = await server.async_status()
+            if self._closed:
+                raise RuntimeError("服务未初始化")
+            status = await self.inflight.run(
+                ("java", address), self._java_status, address
+            )
             lines = [f"{name}：{status.players.online} 人在线"]
         except Exception as exc:
             lines = [f"{name}：状态查询失败（{type(exc).__name__}）"]
@@ -382,3 +409,8 @@ class Services:
             lines.append("状态响应中的玩家样本：")
             lines.extend(bounded_text(p.name, 64) for p in sample)
         return "\n".join(lines)
+
+    async def _java_status(self, address):
+        async with self._java_queries:
+            server = await JavaServer.async_lookup(address, timeout=5)
+            return await server.async_status()

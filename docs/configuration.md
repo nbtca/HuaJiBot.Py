@@ -66,7 +66,7 @@ Docker Compose 通过 `./data:/AstrBot/data` 挂载数据目录。有权限的�
 
 ## QQ 健康检查
 
-使用 `qq_official` 时，可在 `extensions_json` 中设置 `"push_api": {"health_enabled": true, "enabled": false, "port": 6186}`。重载后仅开放容器内的 `GET /healthz`。详情见[可靠性与状态](reliability.md)。使用 `qq_official_webhook` 时请保持健康检查关闭，因为该适配器没有相应的 WebSocket 会话。
+使用 `qq_official` 时，可在 `extensions_json` 中设置 `"push_api": {"health_enabled": true, "enabled": false, "port": 6186}`。重载后仅开放容器内的 `GET /healthz` 和 `GET /readyz`。详情见[可靠性与状态](reliability.md)。使用 `qq_official_webhook` 时请保持健康检查关闭，因为该适配器没有相应的 WebSocket 会话。
 
 ## HTTP 推送
 
