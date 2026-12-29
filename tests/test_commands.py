@@ -279,8 +279,9 @@ async def test_observer_deduplicates_across_subscription_changes_and_expires_ids
 @pytest.mark.asyncio
 async def test_tibo_reset(commands):
     for help_text in (HELP, MINECRAFT_HELP):
-        assert "/codexreset" in help_text and "/reset" in help_text
-    assert routing.parse_command("/reset") == ("reset", "")
+        assert "/codex：" in help_text and "/reset" not in help_text
+    assert routing.parse_command("/reset") is None
+    assert routing.parse_command("/codex") == ("reset", "")
     assert routing.parse_command("/codexreset") == ("reset", "")
     assert routing.parse_command("/resetting") is None
     fetch = commands.services.fetch = AsyncMock()

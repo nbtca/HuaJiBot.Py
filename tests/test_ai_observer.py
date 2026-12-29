@@ -230,7 +230,7 @@ async def test_only_external_command_filters_prevent_auto_reply(main, observer):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("origin", [GROUP, "other"])
-@pytest.mark.parametrize("command", ["sid", "new", "help"])
+@pytest.mark.parametrize("command", ["sid", "new", "help", "reset"])
 async def test_host_commands_keep_running_after_wake_prefix_removal(
     main, observer, command, origin
 ):
@@ -276,7 +276,7 @@ async def test_unknown_slash_suppresses_fallback_without_stopping_plugins(
 @pytest.mark.parametrize(
     "text, expected",
     [
-        ("/reset", ("reset", "")),
+        ("/codex", ("reset", "")),
         ("/codexreset", ("reset", "")),
         ("/ai hello", ("ai", "hello")),
         ("/问 你好", ("ai", "你好")),
@@ -288,8 +288,6 @@ async def test_explicit_command_dispatches_once_without_auto_ai(
     plugin, event, At, Plain = observer
     e = event([At("bot"), Plain(text)])
     e.message_str = text[1:]
-    if text == "/reset":
-        e.get_extra = {"handlers_parsed_params": {"builtin_reset": {}}}.get
     plugin.dispatch = AsyncMock(return_value=None)
     assert re.match(main.PATTERN, text) and re.match(main.PATTERN, e.message_str)
     assert not main.UnknownQQSlashCommand().filter(e, {})

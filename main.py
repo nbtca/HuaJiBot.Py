@@ -263,9 +263,8 @@ class HuajiPlugin(Star):
             if not _has_host_command(event):
                 event.should_call_llm(True)
             return
-        # Preserve explicit questions and the legacy Codex /reset in allowed
-        # sessions. In particular, never also clear the host conversation.
-        if parsed[0] not in {"reset", "ai"} and _has_host_command(event):
+        # Preserve explicit questions in allowed sessions.
+        if parsed[0] != "ai" and _has_host_command(event):
             return
         sender = str(event.get_sender_id())
         if sender == str(event.get_self_id()):

@@ -29,7 +29,7 @@ HELP = """【日常查询】
 • 总结 [今天|昨天|前天] (summary)：生成群聊总结，默认昨天
 • 问 <问题> / ai <问题>：向 AI 提问
 • 早报：查看橘鸦 AI 早报
-• /codexreset 或 /reset：查看 Tibo 最新的 Codex 额度重置公告
+• /codex：查看 Tibo 最新的 Codex 额度重置公告
 
 【管理与其他】
 • 公告 <内容> (announce)：发布本群文本公告（仅管理员）
@@ -39,7 +39,7 @@ HELP = """【日常查询】
 直接发送命令即可，也支持 / 前缀。"""
 
 MINECRAFT_HELP = """【Minecraft】
-• /codexreset 或 /reset：查看 Tibo 最新的 Codex 额度重置公告
+• /codex：查看 Tibo 最新的 Codex 额度重置公告
 • 查询 (mc)：查看服务器在线玩家与状态
 • 事件 (events)：查看游戏事件转发开关
 • 事件 <加入|聊天|死亡|进度> <开|关>：开关游戏事件（仅管理员）
@@ -77,7 +77,7 @@ class Commands:
         if not self.runtime.allowed(origin):
             return "该会话未授权。"
         if command == "reset":
-            return "用法：/reset" if argument else await latest_reset(self.services)
+            return "用法：/codex" if argument else await latest_reset(self.services)
         if command == "news":
             news = self.runtime.news
             if not news:
