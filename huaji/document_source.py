@@ -44,15 +44,12 @@ class DocumentSource:
         self._files = []
         self._etag = None
         self._next = 0
+        self._stale = False
         self.last_success = self.last_failure = self.last_change = None
 
     @property
     def stale(self):
-        return (
-            bool(self._files)
-            and self.last_failure is not None
-            and self.last_failure > self.last_success
-        )
+        return self._stale
 
     def report(self):
         return {
@@ -79,9 +76,11 @@ class DocumentSource:
                 files, etag = await self._download()
             except (aiohttp.ClientError, OSError, ValueError, RecursionError) as exc:
                 self._log("Document refresh failed: " + type(exc).__name__)
+                self._stale = bool(self._files)
                 self.last_failure = time()
                 self._next = now + 60
             else:
+                self._stale = False
                 self.last_success = time()
                 if files != self._files:
                     self._files = files

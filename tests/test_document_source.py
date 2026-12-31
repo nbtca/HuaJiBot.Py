@@ -207,3 +207,21 @@ async def test_questions_can_read_the_previous_snapshot_during_a_refresh():
         resume.set()
         await update
     assert await source.load() == [JOIN]
+
+
+async def test_refresh_outcome_is_independent_of_wall_clock_order(clock, monkeypatch):
+    monkeypatch.setattr(document_source, "time", Mock(side_effect=[100, 100, 90]))
+    http = Mock()
+    http.get.side_effect = [
+        response([REPAIR], etag='"current"'),
+        response(status=503),
+        response(status=304),
+    ]
+    source = DocumentSource(http, Mock())
+    first = await source.load()
+    clock.return_value = 60
+    assert await source.load(revalidate=True) is first
+    assert source.report()["stale"]
+    clock.return_value = 120
+    assert await source.load(revalidate=True) is first
+    assert not source.report()["stale"]
