@@ -173,28 +173,6 @@ def runtime(path, receipt=None, recall=None):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("bridge", "source", "label"),
-    [
-        ("生电服", "Server", "生电服"),
-        ("生电服", "GTO", "GTO"),
-        ("", "Server", "Server"),
-    ],
-)
-async def test_chat_server_label(tmp_path, bridge, source, label):
-    bot = runtime(tmp_path)
-    try:
-        value = event("player_chat", source)
-        value["data"]["message"] = "hello"
-        await bot.minecraft_event(dict(CLIENT, name=bridge), value)
-        await bot.delivery_once()
-        assert bot.send.await_args.args[1] == f"[{label}] <Player> hello"
-        assert value["source"]["display_name"] == source
-    finally:
-        await bot.close()
-
-
-@pytest.mark.asyncio
 async def test_join_receipt_survives_restart_and_quit_recalls_only_join(tmp_path):
     bot = runtime(tmp_path)
     await bot.minecraft_event(CLIENT, event("player_join"))
@@ -338,3 +316,25 @@ async def test_official_group_receipt_uses_the_current_adapter():
         await delivery.send(ORIGIN, "joined")
     with pytest.raises(ValueError):
         delivery.resolve("bot:FriendMessage:user")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "bridge, source, expected",
+    [
+        ({**CLIENT, "name": "生电服"}, "Server", "生电服"),
+        ({**CLIENT, "name": "生电服"}, "GTO", "GTO"),
+        (CLIENT, "Server", "Server"),
+    ],
+)
+async def test_forwarded_chat_server_name(tmp_path, bridge, source, expected):
+    bot = runtime(tmp_path)
+    try:
+        packet = event("player_chat", source)
+        packet["data"]["message"] = "hello"
+        await bot.minecraft_event(bridge, packet)
+        await bot.delivery_once()
+        bot.send.assert_awaited_once_with(ORIGIN, f"[{expected}] <Player> hello")
+        assert packet["source"]["display_name"] == source
+    finally:
+        await bot.close()

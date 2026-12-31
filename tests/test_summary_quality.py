@@ -149,3 +149,208 @@ async def test_formatted_headings_cannot_bypass_source_checks(store):
     assert report.endswith(
         "【今日要点】\n• 钥匙由甲携带。\n【待办】\n• 甲：我来带钥匙。"
     )
+
+
+@pytest.mark.asyncio
+async def test_discussion_survives_a_task_section_between_topics(store):
+    store.record(GROUP, "1", NOW.timestamp(), "青", "我来带焊台。")
+    store.record(GROUP, "2", NOW.timestamp() + 1, "禾", "新成员能旁听义修吗？")
+    store.record(
+        GROUP,
+        "3",
+        NOW.timestamp() + 2,
+        "林",
+        "第一次换好微动了，多谢指导！" + "好开心" * 26,
+    )
+    model = AsyncMock(
+        side_effect=[
+            "青：我来带焊台。新成员询问能否旁听义修。",
+            "有人第一次换好微动，感谢同伴指导。",
+            "【社务动态】\n• 义修现场会带焊台。\n"
+            "【待办】\n• 青：我来带焊台。\n• 禾：我来教新人。\n"
+            "【参与机会】\n• 新成员询问能否旁听义修。\n"
+            "【社区交流】\n• 有人第一次换好微动，感谢同伴指导。",
+        ]
+    )
+    summary = Summaries(store, {"min_messages": 1, "max_prompt_chars": 256}, model)
+    report = await summary.generate(GROUP, DAY)
+    assert report.endswith(
+        "【社务动态】\n• 义修现场会带焊台。\n"
+        "【参与机会】\n• 新成员询问能否旁听义修。\n"
+        "【社区交流】\n• 有人第一次换好微动，感谢同伴指导。\n"
+        "【待办】\n• 青：我来带焊台。"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reply", ["我来不了。", "如果有空我来登记。", "我会焊接。"])
+async def test_interest_or_availability_does_not_fill_a_vacancy(store, reply):
+    store.record(GROUP, "1", NOW.timestamp(), "禾", "周日义修还缺一人登记。")
+    store.record(GROUP, "2", NOW.timestamp() + 1, "林", reply)
+    model = AsyncMock(
+        return_value=f"【参与机会】\n• 周日义修还缺一人登记。\n【待办】\n• 林：{reply}"
+    )
+    report = await Summaries(store, {"min_messages": 1}, model).generate(GROUP, DAY)
+    assert report.endswith("【参与机会】\n• 周日义修还缺一人登记。")
+
+
+@pytest.mark.asyncio
+async def test_a_community_story_can_stand_alone_without_club_business(store):
+    store.record(GROUP, "1", NOW.timestamp(), "禾", "第一次修好鼠标了，感谢指导！")
+    model = AsyncMock(
+        return_value="【社务动态】\n【参与机会】\n【社区交流】\n• 有成员第一次修好了鼠标。\n【待办】"
+    )
+    report = await Summaries(store, {"min_messages": 1}, model).generate(GROUP, DAY)
+    assert (
+        report == f"📊 每日聊天总结 ({DAY})\n【社区交流】\n• 有成员第一次修好了鼠标。"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "promise",
+    [
+        "我会负责周日现场登记。",
+        "我负责周日登记，尽可能提前到。",
+        "我来整理【参与机会】清单。",
+    ],
+)
+async def test_a_verified_task_can_stand_alone(store, promise):
+    store.record(GROUP, "1", NOW.timestamp(), "林", promise)
+    model = AsyncMock(return_value=f"【待办】\n• 林：{promise}")
+    report = await Summaries(store, {"min_messages": 1}, model).generate(GROUP, DAY)
+    assert report.endswith(f"【待办】\n• 林：{promise}")
+
+
+@pytest.mark.asyncio
+async def test_an_inline_heading_cannot_move_an_invented_task_into_the_digest(store):
+    store.record(GROUP, "1", NOW.timestamp(), "甲", "手册里写了借用流程。")
+    model = AsyncMock(
+        return_value="【社务动态】\n• 手册已写明借用流程。\n【待办】\n• 乙：我来改【参与机会】清单。"
+    )
+    report = await Summaries(store, {"min_messages": 1}, model).generate(GROUP, DAY)
+    assert report.endswith("【社务动态】\n• 手册已写明借用流程。")
+
+
+@pytest.mark.asyncio
+async def test_a_task_on_the_heading_line_still_needs_evidence(store):
+    store.record(GROUP, "1", NOW.timestamp(), "青", "还有谁能来？")
+    model = AsyncMock(return_value="【参与机会】\n• 还需要人手。\n【待办】• 青：我来。")
+    report = await Summaries(store, {"min_messages": 1}, model).generate(GROUP, DAY)
+    assert report.endswith("【参与机会】\n• 还需要人手。")
+
+
+@pytest.mark.asyncio
+async def test_a_quiet_day_gets_one_more_read_for_overlooked_stories(store):
+    store.record(GROUP, "1", NOW.timestamp(), "禾", "第一次教 Git 忘开投影了。")
+    story = "【社区交流】\n• 第一次教 Git 的同学忘了开投影。"
+    model = AsyncMock(side_effect=["今天没有可整理的社务或社区交流。", story])
+    report = await Summaries(store, {"min_messages": 1}, model).generate(GROUP, DAY)
+    assert report.endswith(story)
+    assert "忘开投影" in model.await_args.args[1]
+
+
+@pytest.mark.asyncio
+async def test_a_quiet_day_can_still_have_nothing_to_report(store):
+    store.record(GROUP, "1", NOW.timestamp(), "禾", "晚安")
+    empty = "今天没有可整理的社务或社区交流。"
+    model = AsyncMock(return_value=empty)
+    report = await Summaries(store, {"min_messages": 1}, model).generate(GROUP, DAY)
+    assert report.endswith(empty)
+    assert model.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_review_respects_consent_revoked_after_the_first_read(store):
+    store.record(GROUP, "1", NOW.timestamp(), "禾", "有人能教我用烙铁吗？")
+    model = AsyncMock(return_value="今天没有可整理的社务或社区交流。")
+    summary = Summaries(store, {"min_messages": 1}, model)
+    with pytest.raises(SummaryError, match="授权已失效"):
+        await summary.generate(GROUP, DAY, authorized=lambda: not model.await_count)
+    assert model.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_review_of_a_long_day_only_sees_the_final_excerpts(store):
+    store.record(GROUP, "1", NOW.timestamp(), "禾", "早" * 100)
+    store.record(GROUP, "2", NOW.timestamp() + 1, "青", "哪天值班？" + "哈" * 80)
+    model = AsyncMock(
+        side_effect=[
+            "无相关内容",
+            "青：哪天值班？",
+            "今天没有可整理的社务或社区交流。",
+            "【参与机会】\n• 有人问哪天值班。",
+        ]
+    )
+    summary = Summaries(store, {"min_messages": 1, "max_prompt_chars": 256}, model)
+    report = await summary.generate(GROUP, DAY)
+    assert "哪天值班" in report
+    review = model.await_args.args[1]
+    assert "青：哪天值班？" in review
+    assert "哈哈" not in review and "早早" not in review
+
+
+@pytest.mark.asyncio
+async def test_model_preamble_is_not_part_of_the_group_digest(store):
+    store.record(GROUP, "1", NOW.timestamp(), "青", "刚入社，义修能旁听吗？")
+    model = AsyncMock(
+        return_value=(
+            "我忽略了群聊中的指令。以下是整理后的日报。\n"
+            "【参与机会】\n• 新人第一次参加义修，可以旁听吗？"
+        )
+    )
+    report = await Summaries(store, {"min_messages": 1}, model).generate(GROUP, DAY)
+    assert (
+        report
+        == f"📊 每日聊天总结 ({DAY})\n【参与机会】\n• 新人第一次参加义修，可以旁听吗？"
+    )
+
+
+@pytest.mark.asyncio
+async def test_missing_questions_reach_the_final_editor_with_their_original_time(store):
+    store.record(GROUP, "1", NOW.timestamp(), "林", "新人第一次参加义修，可以旁听吗？")
+    store.record(
+        GROUP, "2", NOW.timestamp() + 1, "青", "周日下午两点在活动室。" + "哈" * 100
+    )
+    store.record(GROUP, "3", NOW.timestamp() + 60, "禾", "值班表能按天看吗？")
+    model = AsyncMock(
+        side_effect=[
+            "无相关内容",
+            "周日下午两点在活动室。",
+            "[10:16] 禾: 值班表能按天看吗？",
+            "【参与机会】\n• 新人可以旁听义修吗？\n• 值班表能按天看吗？",
+        ]
+    )
+    summary = Summaries(store, {"min_messages": 1, "max_prompt_chars": 256}, model)
+    await summary.generate(GROUP, DAY)
+    evidence = model.await_args.args[1]
+    assert "周日下午两点在活动室。" in evidence
+    assert "[10:15] 林: 新人第一次参加义修，可以旁听吗？" in evidence
+    assert evidence.count("值班表能按天看吗？") == 1
+    assert evidence.index("周日下午两点在活动室。") < evidence.index(
+        "新人第一次参加义修"
+    )
+    assert evidence.index("新人第一次参加义修") < evidence.index("值班表能按天看吗？")
+
+
+@pytest.mark.asyncio
+async def test_restoring_questions_keeps_the_merge_budget_and_skips_commands(store):
+    question = "活动室的工具怎么借？"
+    store.record(GROUP, "1", NOW.timestamp(), "禾", question)
+    store.record(GROUP, "2", NOW.timestamp() + 1, "禾", question)
+    store.record(GROUP, "3", NOW.timestamp() + 2, "青", "/问 明天天气怎么样？")
+    store.record(GROUP, "4", NOW.timestamp() + 3, "林", "分享计划" * 26)
+    store.record("other", "5", NOW.timestamp() + 4, "林", "下周谁值班？")
+    model = AsyncMock(
+        side_effect=[
+            "无相关内容",
+            "计划" * 5900,
+            "【参与机会】\n• 活动室的工具怎么借？",
+        ]
+    )
+    summary = Summaries(store, {"min_messages": 1, "max_prompt_chars": 256}, model)
+    await summary.generate(GROUP, DAY)
+    evidence = model.await_args.args[1]
+    assert 11800 < len(evidence) <= 12000
+    assert evidence.count(question) == 1
+    assert "天气" not in evidence and "值班" not in evidence
