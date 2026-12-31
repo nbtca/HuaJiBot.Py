@@ -24,6 +24,7 @@ ALIASES = {
     "日程详情": "detail",
     "detail": "detail",
     "工单": "tickets",
+    "维修": "repair",
     "tickets": "tickets",
     "查询": "mc",
     "mc": "mc",

@@ -1,5 +1,6 @@
 import json
 import math
+import re
 from copy import deepcopy
 from urllib.parse import urlsplit
 
@@ -8,6 +9,7 @@ from .ai_port import QUESTION_PROMPT
 SATURDAY_V3 = "https://api.nbtca.space/v3"
 
 DEFAULT_EXTENSIONS = {
+    "saturday": {"client_id": "", "origin": ""},
     "news": {
         "enabled": True,
         "sessions": [],
@@ -134,6 +136,16 @@ def normalize(raw):
         raise ValueError("allowed_sessions 必须使用完整群会话 UMO")
 
     allowed = set(sessions)
+    client = result["saturday"]["client_id"]
+    origin = result["saturday"]["origin"]
+    if (client or origin) and not (
+        re.fullmatch(r"[A-Za-z0-9._~-]{1,128}", client)
+        and re.fullmatch(
+            r"https://[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?::[1-9][0-9]{0,4})?", origin
+        )
+        and (urlsplit(origin).port or 443) <= 65535
+    ):
+        raise ValueError("Saturday 需要公共客户端 ID 和不带路径的 HTTPS 站点地址")
 
     def targets(values):
         if not isinstance(values, list) or any(

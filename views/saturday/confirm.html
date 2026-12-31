@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>回 QQ 确认绑定 · NBTCA</title>
+<style nonce="{{nonce}}">
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f4f7fa; color: #192b40; font: 16px/1.65 system-ui, sans-serif; }
+  main { width: min(100%, 430px); margin: 0 auto; padding: clamp(24px, 10vh, 84px) 22px; }
+  header { display: flex; align-items: center; gap: 12px; color: #47607a; font-size: 14px; }
+  strong { color: #006059; letter-spacing: .06em; }
+  h1 { margin: 30px 0 12px; font-size: 26px; }
+  p { margin: 0 0 20px; }
+  code, button { display: block; width: 100%; border-radius: 12px; text-align: center; }
+  code { padding: 18px 0; background: white; border: 1px solid #cad8e4; font-size: clamp(15px, 4.5vw, 18px); user-select: all; }
+  button { margin: 12px 0; padding: 12px; background: #00675f; border: 0; color: white; font: inherit; font-weight: 600; cursor: pointer; }
+  button:active { background: #004b46; }
+  aside { margin-top: 28px; padding-top: 20px; border-top: 1px solid #d6e0e9; color: #465a71; font-size: 14px; }
+</style>
+<main>
+  <header><strong>NBTCA</strong> Saturday 维修服务</header>
+  <h1>回 QQ 确认绑定</h1>
+  <p>你已登录。请用刚才发起绑定的 QQ 账号，回到原群，@ 机器人并发送这条命令。</p>
+  <code>/维修 确认 {{confirmation}}
+  </code>
+  <button type="button" aria-live="polite">复制确认命令</button>
+  <aside>如果链接是别人发的，请直接关闭此页。不要把确认命令交给别人。<br><br>确认后，机器人可用你的账号查询维修队列和工单状态。授权最长有效 1 小时。随时可在原群发送「/维修 解绑」退出。</aside>
+</main>
+<script nonce="{{nonce}}">
+  history.replaceState(null, "", location.pathname);
+  const button = document.querySelector("button");
+  button.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(document.querySelector("code").textContent.trim());
+      button.textContent = "已复制，请回 QQ 发送";
+    } catch {
+      button.textContent = "请长按上方命令，手动复制";
+    }
+  });
+</script>
+</html>

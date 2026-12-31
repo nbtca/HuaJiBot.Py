@@ -7,6 +7,7 @@ from . import REVISION, VERSION
 from .business import PORTAL_URL
 from .codex_reset import latest_reset
 from .documents import answer_question
+from .repair_access import PREFIX, contains_repair
 from .routing import EVENTS, SUMMARY_DAYS, parse_detail, parse_weeks
 from .services import TZ, daily_schedule, detail_text, next_text, schedule_text
 from .summaries import SummaryError
@@ -59,6 +60,8 @@ class Commands:
         return result if result is not None else await self.services.minecraft()
 
     async def _lookup(self, origin, question):
+        if contains_repair(question):
+            return "请单独发送 /维修 命令。不要把登录链接或确认命令发给 AI。"
         text = "".join(question.lower().split()).rstrip("。？?!！")
         text = re.sub(
             r"^(?:请问[，,]?|请|帮我)?(?:查一下|查查|查询|看看|列出)?", "", text
@@ -76,6 +79,11 @@ class Commands:
             text,
         ):
             return await self.runtime.ticket_reply(origin) or "本群未开启工单查询。"
+        if re.search(
+            r"(?:工单|报修|维修单)(?:号|编号)?[：:#]?[0-9]+|[0-9]+号(?:维修)?工单",
+            text,
+        ):
+            return "请用 /维修 加上工单号查询实时进度，例如 /维修 42。"
         if re.fullmatch(
             r"(?:mc|我的世界|游戏)?(?:服务器)?(?:现在|目前)?(?:有谁在线|有几个人在线|有哪些玩家在线|在线玩家|谁在线)",
             text,
@@ -97,7 +105,11 @@ class Commands:
         ]
 
     def help_text(self, origin):
-        return MINECRAFT_HELP if self.minecraft_rules(origin) else HELP
+        text = MINECRAFT_HELP if self.minecraft_rules(origin) else HELP
+        repairs = getattr(self.runtime, "repairs", None)
+        if repairs and repairs.allowed(origin):
+            text += "\n• /维修 绑定：登录本人账号后查询队列或工单状态"
+        return text
 
     async def dispatch(
         self,
@@ -113,6 +125,9 @@ class Commands:
         """Return reply text or None when silent or already delivered by a callback."""
         if not self.runtime.allowed(origin):
             return "该会话未授权。"
+        if command == "repair":
+            answer = await self.runtime.repairs.command(origin, sender, argument)
+            return PREFIX + answer if answer else None
         if command == "reset":
             return "用法：/codex" if argument else await latest_reset(self.services)
         if command == "news":

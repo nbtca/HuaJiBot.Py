@@ -418,4 +418,6 @@ class PushRulesPanel:
                 normalized["minecraft_clients"][index] = old
             current.clear()
             current.update(normalized)
+            if repairs := getattr(runtime, "repairs", None):
+                repairs.prune()
             return self.snapshot()

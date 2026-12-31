@@ -19,6 +19,7 @@ from .huaji.configuration import normalize
 from .huaji.documents import answer_question
 from .huaji.push_rules import PushRulesPanel, RulesConflict
 from .huaji.qq_delivery import QQGroupDelivery
+from .huaji.repair_access import contains_repair
 from .huaji.routing import Gate, is_slash_command, parse_command, parse_weeks
 from .huaji.runtime import Runtime
 from .huaji.services import Services, schedule_text
@@ -86,7 +87,9 @@ def _bot_quote(event):
                 and bool(part.id)
             )
         text = (part.message_str or "").strip()
-        return text if trusted and len(text) <= 3000 else ""
+        return (
+            text if trusted and len(text) <= 3000 and not contains_repair(text) else ""
+        )
     return None
 
 
@@ -110,6 +113,7 @@ class HuajiPlugin(Star):
         self.services = Services(self.config)
         self.gate = Gate()
         self.ai_gate = Gate()
+        self.authorization_gate = Gate()
         self._lifecycle = asyncio.Lock()
         self.runtime = self.commands = None
         self.panel = PushRulesPanel(self, config)
@@ -257,6 +261,16 @@ class HuajiPlugin(Star):
         runtime = self.runtime
         if event.get_platform_name() not in QQ_PLATFORMS or not runtime:
             return
+        if "确认" in event.message_str and (
+            repairs := getattr(runtime, "repairs", None)
+        ):
+            parsed = _command(event)
+            if parsed and parsed[0] == "repair" and parsed[1].startswith("确认 "):
+                repairs.discard_exposed(
+                    parsed[1], event.unified_msg_origin, str(event.get_sender_id())
+                )
+            else:
+                repairs.discard_exposed(event.message_str)
         if not runtime.allowed(event.unified_msg_origin):
             return
         # AstrBot 4.29.4 uses True to suppress its default LLM pipeline.
@@ -266,6 +280,12 @@ class HuajiPlugin(Star):
             return
         slash = _slash_text(event)
         if slash and not parse_command(slash):
+            return
+        if contains_repair(slash or event.message_str) or any(
+            getattr(part, "type", None) == "Reply"
+            and contains_repair(getattr(part, "message_str", "") or "")
+            for part in getattr(event.message_obj, "message", None) or ()
+        ):
             return
         sender = str(event.get_sender_id())
         if self._is_bot(event, sender):
@@ -334,6 +354,8 @@ class HuajiPlugin(Star):
         # Empty allowlist means no access. Use UMO, never a display QQ group number.
         runtime = self.runtime
         if not runtime or not runtime.allowed(origin):
+            if parsed[0] == "repair" and (repairs := getattr(runtime, "repairs", None)):
+                repairs.discard_exposed(parsed[1])
             if not _has_host_command(event):
                 event.should_call_llm(True)
             return
@@ -347,11 +369,26 @@ class HuajiPlugin(Star):
         event.should_call_llm(True)
         event.stop_event()
         message_id = str(getattr(event.message_obj, "message_id", "") or "")
-        wait = self.gate.enter(
-            origin,
+        command, argument = parsed
+        if command == "repair" and any(
+            not isinstance(part, (At, Plain))
+            or (isinstance(part, At) and str(part.qq) != str(event.get_self_id()))
+            for part in event.get_messages()
+        ):
+            return
+        # A slow query must never block the member who wants to revoke its grant.
+        authorization = command == "repair" and (
+            argument in {"退出", "解绑"} or argument.startswith("确认 ")
+        )
+        gate = self.authorization_gate if authorization else self.gate
+        slot = (origin, sender, argument.split()[0]) if authorization else origin
+        wait = gate.enter(
+            slot,
             sender,
             message_id,
-            max(0, int(self.config.get("cooldown_seconds", 10))),
+            0
+            if authorization
+            else max(0, int(self.config.get("cooldown_seconds", 10))),
         )
         if wait is None:
             return
@@ -363,7 +400,6 @@ class HuajiPlugin(Star):
             )
             return
         try:
-            command, argument = parsed
             started = time.perf_counter()
             can_send = (
                 runtime.summary.consent(origin, runtime.allowed)
@@ -402,7 +438,7 @@ class HuajiPlugin(Star):
                 event.plain_result("服务暂时不可用，请稍后再试或联系管理员检查配置。")
             )
         finally:
-            self.gate.leave(origin)
+            gate.leave(slot)
 
     async def dispatch(self, command, argument, event):
         async def reply_image(path, caption):

@@ -28,6 +28,7 @@ from .github_bridge import GitHubPresentation, build_post, should_broadcast
 from .health import Health
 from .news import News
 from .outbox import Outbox
+from .repair_access import RepairAccess
 from .routing import expire, parse_command
 from .scheduler import CalendarReminders, Scheduler
 from .services import TZ
@@ -58,6 +59,7 @@ class Runtime:
         news_fallback=None,
     ):
         self.config, self.services, self.log = config, services, log
+        self.repairs = RepairAccess(config, services.http if services else None)
         self.send, self.send_media = send, send_media
         self.send_receipt, self.recall = send_receipt, recall
         self.tasks, self.bridges = [], []
@@ -161,9 +163,13 @@ class Runtime:
         if self._shutdown:
             raise RuntimeError("Runtime is closed")
         cfg = self.config.get("push_api", {})
-        if self.runner or not (cfg.get("enabled") or cfg.get("health_enabled")):
+        if self.runner or not (
+            cfg.get("enabled") or cfg.get("health_enabled") or self.repairs.enabled
+        ):
             return
         app = push_app(cfg, self.enqueue, self.github_event, self.health.handle)
+        if self.repairs.enabled:
+            self.repairs.register(app)
         if cfg.get("health_enabled"):
             app.router.add_get("/readyz", self.health.ready)
         runner = web.AppRunner(app, access_log=None)
@@ -182,6 +188,7 @@ class Runtime:
             await self._stop()
 
     async def _stop(self):
+        self.repairs.close()
         if self._shutdown is None:
             self._shutdown = asyncio.create_task(self._cleanup(), name="huaji:shutdown")
         try:
@@ -498,6 +505,7 @@ class Runtime:
             await self.documents.source.load(revalidate=True)
 
     async def _history_tick(self, now):
+        self.repairs.prune()
         # A summary can await several models before it reads the next group's
         # rows. Pruning in parallel would truncate that group's selected day.
         await self.summary_tick(now)
