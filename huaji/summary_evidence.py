@@ -192,6 +192,17 @@ def _progress(messages, point):
     return "，".join(clauses) + "。" if clauses else None
 
 
+def _story(body, lines):
+    evidence = _terms("\n".join(_body(line) for line in lines))
+    # A correct lead can be followed by a detail borrowed from another topic.
+    for clause in re.finditer(r"[^，。！？；,;]+", body):
+        terms = _terms(clause[0]) - {"有人", "同学", "成员", "有位"}
+        if terms and terms.isdisjoint(evidence):
+            lead = body[: clause.start()].rstrip("，。！？；,; ")
+            return lead + "。" if lead else None
+    return body
+
+
 def _restore(lines, draft, limit):
     heading = "\n【群友的原话】按原时间核对提问、后续变更和互助。\n"
     remaining = min(1200, limit - len(draft) - len(heading))
@@ -341,6 +352,7 @@ class Evidence:
             for name in {_sender(line) for line in lines}:
                 if len(name) >= 2 or body.startswith(name):
                     body = body.replace(name, "有位同学")
+            return _story(body, lines)
         return body
 
     def _resolved(self):

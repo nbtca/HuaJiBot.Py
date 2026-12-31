@@ -568,3 +568,33 @@ async def test_a_first_achievement_keeps_its_detail_without_naming_the_member(st
     report = await Summaries(store, {"min_messages": 1}, model).generate(GROUP, DAY)
     assert "社区交流" in report and "第一篇博客" in report
     assert "小叶" not in report and "明确同意" not in report
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("extra", ["，留下了署名信息。", "。后来还拿到了奖品。"])
+async def test_story_ends_before_an_unrelated_detail_not_in_the_cited_messages(
+    store, extra
+):
+    store.record(
+        GROUP, "1", NOW.timestamp(), "丙", "第一次给协会博客投稿，终于通过了。"
+    )
+    store.record(GROUP, "2", NOW.timestamp() + 1, "甲", "另一个活动的奖品有署名信息。")
+    model = AsyncMock(
+        return_value='[["交流",[1],"有人第一次给协会博客投稿并通过' + extra + '"]]'
+    )
+    report = await Summaries(store, {"min_messages": 1}, model).generate(GROUP, DAY)
+    assert report.endswith("【社区交流】\n• 有人第一次给协会博客投稿并通过。")
+    model.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_story_can_include_the_detail_when_a_followup_supplies_it(store):
+    store.record(
+        GROUP, "1", NOW.timestamp(), "丙", "第一次给协会博客投稿，终于通过了。"
+    )
+    store.record(GROUP, "2", NOW.timestamp() + 1, "丙", "还收到了编辑寄的明信片。")
+    model = AsyncMock(
+        return_value='[["交流",[1,2],"有人第一次投稿就通过了，还收到一张明信片！"]]'
+    )
+    report = await Summaries(store, {"min_messages": 1}, model).generate(GROUP, DAY)
+    assert report.endswith("【社区交流】\n• 有人第一次投稿就通过了，还收到一张明信片！")
