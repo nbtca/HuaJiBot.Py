@@ -90,7 +90,9 @@ def _bare_query(head, argument):
         return not argument or argument in EVENTS
     if head == "资讯":
         return argument in ("", "早报")
-    return not argument and head in {"最近日程", "帮助", "状态", "工单", "查询", "早报"}
+    if head in {"工单", "早报"}:
+        return argument in ("", "文字")
+    return not argument and head in {"最近日程", "帮助", "状态", "查询"}
 
 
 def parse_command(text):

@@ -143,17 +143,25 @@ class Commands:
                     "/总结 今天 只整理本群今天已记录的消息。可换成昨天或前天。/总结 和 /summary 默认查昨天。",
                 )
         if self.runtime.repairs.tickets_allowed(origin):
-            repairs = [("查看工单", "/工单")]
-            usage = "/工单（/tickets）查看进行中的维修工单。"
+            repairs = [("查看工单", "/工单"), ("文字工单", "/工单 文字")]
+            usage = (
+                "/工单（/tickets）查看进行中的维修工单。用 /工单 文字 查看文字列表。"
+            )
             if self.runtime.repairs.allowed(origin):
                 repairs.append(("个人查询", "/维修"))
                 usage += "\n/维修 绑定 登录本人的 NBTCA 账号。确认后用 /维修 队列 或 /维修 42 查询，发 /维修 解绑 退出。"
             section("维修", repairs, usage)
-        news = [("AI 早报", "/早报")] if not minecraft and self.runtime.news else []
+        news = (
+            [("AI 早报", "/早报"), ("文字早报", "/早报 文字")]
+            if not minecraft and self.runtime.news
+            else []
+        )
         section(
             "资讯",
             news + [("Codex 额度", "/codex")],
-            "/早报 查看最近一期橘鸦 AI 早报。" if news else "",
+            "/早报 查看最近一期橘鸦 AI 早报。用 /早报 文字 阅读文字版。"
+            if news
+            else "",
         )
         section("更多", [("全部用法", "/帮助 全部"), ("运行状态", "/状态")], "")
         if full:
@@ -210,14 +218,14 @@ class Commands:
                 return detail
             return await self.services.calendar(detail_text, *detail)
         if command == "tickets":
-            if argument:
-                return "用法：工单"
+            if argument not in ("", "文字"):
+                return "用法：/工单 查看图卡，/工单 文字 查看文字列表。"
 
             async def reply_card(path):
                 return await reply_image(path, f"去处理：{PORTAL_URL}")
 
             return await self.runtime.ticket_reply(
-                origin, reply_card if reply_image else None
+                origin, reply_card if reply_image and not argument else None
             )
         if command == "mc":
             if argument:

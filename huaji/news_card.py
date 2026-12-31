@@ -15,7 +15,7 @@ from .github_bridge import words
 PAPER = "#FFFBF3"
 INK = "#172431"
 ACCENT = "#CE421D"
-MUTED = "#586675"
+MUTED = "#455565"
 RULE = "#DCD8CA"
 WIDTH = 1080
 COLUMN = 883
@@ -124,7 +124,7 @@ def render_news(directory, day, body):
         return None
     groups, count, total = parsed
     digest = hashlib.sha256(body.encode()).hexdigest()[:20]
-    path = directory / f"juya-light-{digest}.png"
+    path = directory / f"juya-light-v2-{digest}.png"
     if path.is_file():
         return str(path)
 
@@ -133,32 +133,38 @@ def render_news(directory, day, body):
         return CardFont(size, bold)
 
     rich = any(len(item) > 1 for _, items in groups for item in items)
+    title_step = 52 if rich else 59
     rows = []
     y = 386
     number = 0
     for label, items in groups:
         rows.append((y, label, None, None))
-        y += 58 if rich else 69
+        y += 60 if rich else 69
         for title, *notes in items:
             number += 1
             size = (
-                36
+                40
                 if rich
                 else next(
-                    (s for s in (41, 39, 37) if font(s).getlength(title) <= COLUMN), 41
+                    (
+                        s
+                        for s in (41, 39, 37)
+                        if font(s, True).getlength(title) <= COLUMN
+                    ),
+                    41,
                 )
             )
-            lines = _wrap(title, font(size))
+            lines = _wrap(title, font(size, True))
             rows.append((y, number, lines, size))
-            y += (46 if rich else 59) * len(lines)
+            y += title_step * len(lines)
             for note in notes:
                 source = note.startswith("来源 ")
-                size = 27 if source else 31
+                size = 32 if source else 35
                 lines = _wrap(note, font(size))
                 rows.append((y, None, lines, size))
                 y += (size + 9) * len(lines)
-            y += 16
-        y += 14 if rich else 27
+            y += 20
+        y += 4 if rich else 27
     if y > 4300:
         return None
     image = Image.new("RGB", (WIDTH, y + 167), PAPER)
@@ -174,9 +180,9 @@ def render_news(directory, day, body):
     for j, h in enumerate((11, 27, 18)):
         draw.rounded_rectangle((73 + j * 10, 85 - h, 78 + j * 10, 85), 2, fill=PAPER)
     text(126, 72, "NBTCA", 33, bold=True)
-    text(272, 72, "/  DAILY BRIEF", 26, MUTED, True)
+    text(310, 72, "文字版请发 /早报 文字", 34, MUTED, True)
     weekday = "一二三四五六日"[date.fromisoformat(day).weekday()]
-    text(1016, 72, day.replace("-", ".") + "   周" + weekday, 30, bold=True, right=True)
+    text(1016, 72, day.replace("-", ".") + "   周" + weekday, 32, bold=True, right=True)
     draw.rectangle((62, 116, 1018, 118), fill=INK)
     _sunrise(image)
     text(60, 207, "AI 早报", 103, bold=True)
@@ -185,18 +191,18 @@ def render_news(directory, day, body):
     for top, key, lines, size in rows:
         if lines is None:
             draw.rounded_rectangle((62, top + 1, 74, top + 40), 3, fill=ACCENT)
-            text(90, top + 21, key, 37, ACCENT, True)
+            text(90, top + 21, key, 40, ACCENT, True)
             draw.rectangle(
-                (117 + font(37, True).getlength(key), top + 19, 1018, top + 21),
+                (117 + font(40, True).getlength(key), top + 19, 1018, top + 21),
                 fill=RULE,
             )
         elif key is None:
             for j, line in enumerate(lines):
-                text(135, top + 18 + j * (size + 9), line, size, MUTED)
+                text(135, top + 20 + j * (size + 9), line, size, MUTED)
         else:
-            text(62, top + 21, f"{key:02d}", 33, MUTED, True)
+            text(62, top + 21, f"{key:02d}", 36, MUTED, True)
             for j, line in enumerate(lines):
-                text(135, top + 21 + j * (46 if rich else 59), line, size)
+                text(135, top + 21 + j * title_step, line, size, bold=True)
     draw.rectangle((62, y, 1018, y + 2), fill=INK)
     text(62, y + 55, "来源  橘鸦 Juya", 30, bold=True)
     text(1018, y + 55, f"daily.juya.uk/issues/{day}/", 28, ACCENT, True, True)

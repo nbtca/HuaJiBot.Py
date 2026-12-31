@@ -284,7 +284,8 @@ class News:
                 self.r.enqueue(prefix + origin, origin, body, payload=payload)
 
     async def command(self, arg, reply_card=None):
-        if arg.strip() not in ("", "早报"):
+        arg = arg.strip()
+        if arg not in ("", "早报", "文字"):
             return "用法：/早报"
         issues = await self.refresh()
         today = str(datetime.now(TZ).date())
@@ -298,7 +299,11 @@ class News:
         )
         if latest != today:
             note += "暂未获取到今日版，以下为最近一期。\n"
-        if reply_card and (image := await self.card(latest, issues[latest])):
+        if (
+            arg != "文字"
+            and reply_card
+            and (image := await self.card(latest, issues[latest]))
+        ):
             try:
                 if (
                     await reply_card(

@@ -456,8 +456,8 @@ class Runtime:
             return ""
         if image:
             try:
-                await reply_card(image)
-                return None
+                if await reply_card(image) is not False:
+                    return None
             except asyncio.CancelledError:
                 raise
             except Exception as exc:

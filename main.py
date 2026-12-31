@@ -404,6 +404,8 @@ class HuajiPlugin(Star):
         if command == "help":
             # Opening help must not use or reset the next action's cooldown.
             slot = (origin, sender, "help")
+        elif command in {"tickets", "news"} and argument == "文字":
+            slot = (origin, sender, "text")
         wait = gate.enter(
             slot,
             sender,
