@@ -99,7 +99,15 @@ class Commands:
         return MINECRAFT_HELP if self.minecraft_rules(origin) else HELP
 
     async def dispatch(
-        self, command, argument, origin, sender, *, reply_image=None, reply_text=None
+        self,
+        command,
+        argument,
+        origin,
+        sender,
+        *,
+        reply_image=None,
+        reply_text=None,
+        quote=None,
     ):
         """Return reply text or None when silent or already delivered by a callback."""
         if not self.runtime.allowed(origin):
@@ -195,10 +203,13 @@ class Commands:
             result = await self._lookup(origin, argument)
             if result is not None:
                 return result if self.runtime.allowed(origin) else None
+            if quote == "":
+                return "无法确认引用的是机器人回复，或引用内容无法读取。请用 /问 重新写出完整问题。"
             answer = await self.generate(
                 origin,
                 argument,
                 self.config.get("ai_system_prompt", "请用简洁中文回答。"),
+                **({"quote": quote} if quote else {}),
             )
             return answer or "模型未返回文本。"
         return self.help_text(origin)

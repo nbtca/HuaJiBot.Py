@@ -58,6 +58,37 @@ def _command(event):
     return parse_command(_slash_text(event) or event.message_str)
 
 
+def _bot_quote(event):
+    """Return None for no reference and an empty string for an unverifiable quote."""
+    message = event.message_obj
+    for part in getattr(message, "message", None) or ():
+        if getattr(part, "type", None) != "Reply":
+            continue
+        sender = str(getattr(part, "sender_id", "") or "")
+        self_id = str(event.get_self_id() or "")
+        if sender and sender != "0":
+            trusted = sender == self_id and self_id not in {
+                "qq_official",
+                "unknown_selfid",
+            }
+        else:
+            # The QQ adapter can omit Reply.sender_id even when the raw quote has an author.
+            raw = message.raw_message
+            elements = getattr(raw, "msg_elements", None)
+            item = elements[0] if isinstance(elements, list) and elements else None
+            author = item.get("author") if isinstance(item, dict) else None
+            trusted = (
+                str(getattr(raw, "message_type", "")) == "103"
+                and isinstance(author, dict)
+                and author.get("is_you") is True
+                and str(item.get("id") or item.get("message_id") or "") == str(part.id)
+                and bool(part.id)
+            )
+        text = (part.message_str or "").strip()
+        return text if trusted and len(text) <= 3000 else ""
+    return None
+
+
 class QQCommand(filter.CustomFilter):
     def filter(self, event: AstrMessageEvent, cfg: AstrBotConfig) -> bool:
         return _command(event) is not None
@@ -120,15 +151,23 @@ class HuajiPlugin(Star):
             return error_response("保存失败，请检查日志后重试", status_code=500)
         return json_response(snapshot, headers={"Cache-Control": "no-store"})
 
-    async def _generate(self, origin, text, prompt, *, provider_id="", isolated=False):
+    async def _generate(
+        self, origin, text, prompt, *, provider_id="", isolated=False, quote=None
+    ):
         provider = provider_id or await self.context.get_current_chat_provider_id(
             umo=origin
         )
+        context = {}
+        if isolated or quote:
+            context["tools"] = None
+            context["contexts"] = (
+                [{"role": "assistant", "content": quote}] if quote else []
+            )
         response = await self.context.llm_generate(
             chat_provider_id=provider,
             prompt=text,
             system_prompt=prompt,
-            **({"contexts": [], "tools": None} if isolated else {}),
+            **context,
         )
         return response.completion_text or ""
 
@@ -376,6 +415,7 @@ class HuajiPlugin(Star):
             str(event.get_sender_id()),
             reply_image=reply_image,
             reply_text=reply_text,
+            quote=_bot_quote(event) if command == "ai" else None,
         )
 
     @filter.llm_tool(name="huaji_calendar")
