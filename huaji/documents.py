@@ -6,7 +6,13 @@ import re
 from dataclasses import dataclass, replace
 
 from .ai_port import person_query, scope_notice
-from .public_roles import is_office_question, office_answer, public_roles
+from .public_roles import (
+    contributions,
+    is_office_question,
+    office_answer,
+    public_roles,
+    public_title,
+)
 
 SITE = "https://docs.nbtca.space/"
 _ACRONYMS = (
@@ -23,6 +29,26 @@ _ACRONYMS = (
     "saturday",
     "heartbeat",
     "winpe",
+)
+_NON_ACCOUNTS = frozenset(_ACRONYMS) | {
+    "nbtca-claw",
+    "weekend",
+    "sunday",
+    "hawaii",
+    "home",
+    "he",
+    "she",
+    "it",
+    "this",
+    "that",
+}
+_LOGIN = r"@?([a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38})"
+_ACCOUNT = re.compile(
+    r"(?:请问[，,]?\s*)?(?:(?:计协|协会|NBTCA)\s*的\s*)?"
+    rf"(?:(?:谁是|介绍一下(?=\s*@)|who is\s+|who['’]s\s+)\s*{_LOGIN}"
+    rf"|{_LOGIN}\s*(?:是谁|是哪位|(?:在\s*(?:计协|协会|NBTCA)\s*)?(?:做过什么|有什么贡献)))"
+    r"[呀啊呢]?",
+    re.I | re.ASCII,
 )
 _SPACED = re.compile(
     r"(?<![a-z0-9])(?:"
@@ -87,6 +113,15 @@ _SHORT_TOPIC = re.compile(
 
 def _club_topic(query):
     return _TOPIC.search(query) or any(word in query for word in _ALIASES)
+
+
+def record_query(text: str) -> str | None:
+    """Route complete names and account questions to local public records."""
+    if match := _ACCOUNT.fullmatch(text.strip().rstrip("？！?!。 .")):
+        login = match[1] or match[2]
+        if not login.isdigit() and login.lower() not in _NON_ACCOUNTS:
+            return login
+    return person_query(text)
 
 
 _GUIDE = """
@@ -176,7 +211,7 @@ def _pages(files):
         if "/" not in path:
             continue
         body = re.sub(
-            r'<!--.*?-->|```.*?```|<div class="nb-people-table">.*?</div>|<[^>]*>',
+            r'<!--.*?-->|```.*?```|~~~.*?~~~|<div class="nb-people-table">.*?</div>|<[^>]*>',
             "",
             item["content"],
             flags=re.S,
@@ -444,7 +479,8 @@ class Documents:
         return bool(self._files)
 
     def title_for(self, url):
-        return next((page.title for page in self._pages if page.url == url), "")
+        title = next((page.title for page in self._pages if page.url == url), "")
+        return public_title(title) or ""
 
     async def _load(self):
         async with self._lock:
@@ -466,23 +502,41 @@ class Documents:
             label = "Sources (last saved copy)" if self.source.stale else "Sources"
         return "\n".join([body, label, *dict.fromkeys(links)])
 
-    async def public_record(self, name, *, office=None):
+    async def public_record(self, name, *, office=None, english=False):
         files = await self._load()
         if not files:
+            if english:
+                return "I couldn't reach the NBTCA docs. Try again later."
             return "暂时连不上协会文档站，过会儿再试试。"
         if office:
             if not any(page["path"] == "about/organization.md" for page in files):
                 return "当前资料中没有《组织与沿革》，暂时无法核实任职记录。"
             answer = await asyncio.to_thread(office_answer, files, office)
             return self.with_references(answer, [SITE + "about/organization"])
-        records = await asyncio.to_thread(public_roles, files, name)
+        if name.isascii():
+            records = await asyncio.to_thread(
+                contributions, files, name, english=english
+            )
+        else:
+            records = await asyncio.to_thread(public_roles, files, name)
         if not records:
-            if self.source.stale:
-                return "文档更新失败。上次的版本里没有查到对应的公开任职或主讲记录。"
-            return "我没查到这个名字的任职或主讲记录。想查历届会长，可以问“第 25 届会长是谁？”"
+            if english:
+                source = (
+                    "the last saved copy of the NBTCA docs"
+                    if self.source.stale
+                    else "the NBTCA docs"
+                )
+                return f"I couldn't find a contribution by that account in {source}."
+            prefix = (
+                "文档更新失败。上次的版本里" if self.source.stale else "协会公开资料里"
+            )
+            if name.isascii():
+                return prefix + "没查到这个账号的贡献记录。"
+            return prefix + "没查到这个名字的任职或主讲记录。"
         return self.with_references(
             "\n".join(fact for fact, _ in records),
             (SITE + path.removesuffix(".md") for _, path in records),
+            english=english,
         )
 
     async def background(self, text, space):
@@ -507,14 +561,14 @@ class Documents:
 
 async def answer_question(runtime, generate, origin, text, prompt, **options):
     office = is_office_question(text)
-    name = person_query(text)
+    name = record_query(text)
+    english = not re.search(r"[\u3400-\u9fff]", text)
     if office or name:
         answer = await runtime.documents.public_record(
-            name, office=text if office else None
+            name, office=text if office else None, english=english
         )
         return answer if runtime.allowed(origin) else None
     query = _normalize(text)
-    english = not re.search(r"[\u3400-\u9fff]", text)
     short = query.strip("。？！?!. ")
     if not options.get("quote") and (match := _SHORT_TOPIC.fullmatch(short)):
         query = "协会博客投稿" if match[1] == "投稿" else "计协 加入我们 " + match[1]

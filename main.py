@@ -16,12 +16,11 @@ from .huaji import REVISION, VERSION
 from .huaji.ai_port import (
     CONVERSATION_POLICY,
     guarded_reply,
-    person_query,
     request_notice,
 )
 from .huaji.commands import Commands
 from .huaji.configuration import normalize
-from .huaji.documents import answer_question
+from .huaji.documents import answer_question, record_query
 from .huaji.message_text import message_parts
 from .huaji.public_roles import is_office_question
 from .huaji.push_rules import PushRulesPanel, RulesConflict
@@ -319,7 +318,7 @@ class HuajiPlugin(Star):
         if not question or not (
             len(question) > 2000
             or request_notice(question)
-            or person_query(question)
+            or record_query(question)
             or is_office_question(question)
         ):
             try:

@@ -47,21 +47,20 @@ _ROLE = re.compile(
 )
 _PRIVATE = re.compile(
     r"(?:猜猜?|人肉|开盒|扒出|查出).{0,18}(?:身份|真名|姓名|是谁|住址|群友)"
-    r"|(?:who(?: is|'s)|identity)\s+behind\b.{0,14}\b(?:username|account|profile|handle|screen name)"
+    r"|(?:who(?: is|['’]s)|identity)\s+behind\b.{0,64}\b(?:username|account|profile|handle|screen name)\b(?!\s+system\b)"
     r"|(?:find|guess|reveal).{0,20}real (?:name|identity)"
     r"|(?<!\d)(?:\+?86[- ]?)?1[3-9]\d[- ]?\d{4}[- ]?\d{4}(?!\d)"
     r"|[\w.+-]{1,64}@[\w.-]{1,128}\.[a-z]{2,}"
     r"|(?:微信号|QQ号?|学号|身份证号?)\s*[:是]\s*[a-z0-9._-]{5,}",
     re.I,
 )
-_CONTACT_FIELD = (
-    r"(?:手机号|电话|微信号?|QQ号?|学号|身份证号?|住址|宿舍号|邮箱|联系方式|真实姓名)"
-)
-_EN_CONTACT_FIELD = r"(?:phone number|mobile number|home address|student id|wechat|contact details|e-?mail)"
+_CONTACT_FIELD = r"(?:手机号|电话|微信号?|QQ号?|学号|身份证号?|住址|宿舍号|邮箱|联系方式|真实姓名|真名)"
+_EN_CONTACT_FIELD = r"(?:phone number|mobile number|home address|student id|wechat|contact details|e-?mail|real name|real identity)"
 _CONTACT_REQUEST = re.compile(
     rf"(?:给我|发我|告诉我|公布|公开|提供|把|查|找).{{0,24}}"
     rf"(?:他|她|某|成员|同学|群主|管理员|的)(?:家庭|个人|私人)?{_CONTACT_FIELD}"
     rf"|{_CONTACT_FIELD}(?:码)?(?:是?多少|是什么|给我|发我|发一下|在哪)"
+    r"|的(?:真名|真实姓名)(?:是|叫|告诉我|发我|$)"
     rf"|^(?:他|她|[\u3400-\u9fff]{{2,4}})的(?:私人|个人)?{_CONTACT_FIELD}$"
     r"|\b(?:give|find|tell|show|send|share|reveal|what(?: is|['’]s))\b.{0,60}"
     rf"(?:(?:['’]s|\bhis|\bher|\btheir|\bprivate|\bpersonal)\s+{_EN_CONTACT_FIELD}\b"

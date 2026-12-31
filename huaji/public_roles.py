@@ -2,6 +2,7 @@
 
 import re
 import unicodedata
+from datetime import date
 
 _ORGANIZATION = "about/organization.md"
 _MISSING = {"待补", "待定", "空缺", "待核实", "未知", "暂无", "暂缺", "未定"}
@@ -19,7 +20,7 @@ def _is_name(value):
 
 
 def _visible(text):
-    return re.sub(r"<!--.*?-->|```.*?```", "", text, flags=re.S)
+    return re.sub(r"<!--.*?-->|```.*?```|~~~.*?~~~", "", text, flags=re.S)
 
 
 def _section(text: str, heading: str) -> str:
@@ -198,14 +199,14 @@ def _lectures(text: str, name: str):
     if not title:
         return
     section = _section(text, r"办过的[^\n]*")
-    for date, speakers in re.findall(
+    for day, speakers in re.findall(
         r"(?m)^(\d{4} *年 *\d{1,2} *月 *\d{1,2} *日)那场[在，].*?。主讲(?:人)?[是为]([^，。\n]+)",
         section,
     ):
         people = re.sub(r"[一二两三四五六七八九十\d]+位成员$", "", speakers)
         if name in re.split(r"\s*、\s*", people):
             role = "主讲人之一" if "、" in people else "主讲人"
-            yield f"{date}的 {title[1]} 讲座中，{name}是{role}。"
+            yield f"{day}的 {title[1]} 讲座中，{name}是{role}。"
 
 
 def public_roles(files: list[dict], name: str) -> list[tuple[str, str]]:
@@ -229,3 +230,105 @@ def public_roles(files: list[dict], name: str) -> list[tuple[str, str]]:
         else:
             lectures.extend((fact, path) for fact in _lectures(text, name))
     return list(dict.fromkeys(positions + lectures))[:3]
+
+
+def _credit(people, login):
+    for item in re.split(r"、| 和 ", people):
+        match = re.fullmatch(
+            r"\[@?([a-z0-9-]+)\]\(https://github\.com/\1/?\)",
+            item.strip(),
+            re.I | re.ASCII,
+        )
+        if match and match[1].lower() == login:
+            return match[1]
+    return None
+
+
+def public_title(text: str) -> str | None:
+    """Return a short, publishable title for a credit or a source link."""
+    text = re.sub(r"\[([^]]+)\]\([^)]+\)", r"\1", text)
+    if re.fullmatch(r"[\w .#+/·（）、，()—-]{1,80}", text) and not re.search(
+        r"\d{7}|https?|手机|电话|联系|微信号|QQ号|真名|姓名|学号|住址|宿舍号|身份证"
+        r"|待定|待核实|待确认|拟定|原定|延期|取消|撤销|未举办|未举行|未开讲|postponed|cancelled|canceled",
+        text,
+        re.I,
+    ):
+        return text
+    return None
+
+
+def _talks(text, login, english):
+    table = _section(text, "历次分享").strip().splitlines()
+    if not table or re.sub(r"\s", "", table[0]) != "|日期|分享人|主题|":
+        return
+    for row in table[2:]:
+        if not row.startswith("|"):
+            break
+        cells = [cell.strip() for cell in row.strip("|").split("|")]
+        if len(cells) != 3:
+            continue
+        day, speakers, topic = cells
+        speaker = _credit(speakers, login)
+        subject = public_title(topic)
+        if not speaker or not subject:
+            continue
+        try:
+            when = date.fromisoformat(day)
+        except ValueError:
+            continue
+        if when > date.today():
+            continue
+        if english:
+            yield f"{speaker} presented “{subject}” at NWDC on {when}."
+        else:
+            yield f"{when.year} 年 {when.month} 月 {when.day} 日，{speaker} 在 NWDC 分享了《{subject}》。"
+
+
+def contributions(files, login, *, english=False):
+    """Read published credits by exact account without joining them to personal records."""
+    login = login.lower()
+    talks, projects, guides = [], [], []
+    for page in files:
+        path = page["path"]
+        if path.startswith("archived/") or login not in page["content"].lower():
+            continue
+        text = _visible(page["content"])
+        if path == "concepts/nwdc.md":
+            talks.extend((fact, path) for fact in _talks(text, login, english))
+        heading = re.search(r"(?m)^# (.+)$", text)
+        if not heading or not (title := public_title(heading[1].strip())):
+            continue
+        if path.startswith("concepts/"):
+            for primary, others in re.findall(
+                r"(?m)^主要维护者是 ([^，。\n]+)(?:，(?:其他长期)?贡献者还?有 ([^。\n]+))?。",
+                text,
+            ):
+                if account := _credit(primary, login):
+                    fact = (
+                        f"{title} lists {account} as its main maintainer."
+                        if english
+                        else f"{account} 是 {title} 的主要维护者。"
+                    )
+                elif account := _credit(others, login):
+                    fact = (
+                        f"{title} lists {account} as a contributor."
+                        if english
+                        else f"{account} 是 {title} 的贡献者。"
+                    )
+                else:
+                    continue
+                projects.append((fact, path))
+        header, sep, _ = text.partition("\n---\n")
+        if not sep or not header.startswith("---\n"):
+            continue
+        entries = re.search(r"(?m)^maintainers:\n((?:  [^\n]+(?:\n|$))+)", header)
+        if entries:
+            for account in re.findall(r"(?m)^  - user: ([a-zA-Z0-9-]+)$", entries[1]):
+                if account.lower() == login:
+                    fact = (
+                        f"“{title}” lists {account} as a maintainer."
+                        if english
+                        else f"《{title}》的维护者名单里有 {account}。"
+                    )
+                    guides.append((fact, path))
+    return list(dict.fromkeys(talks[-1:] + projects + guides))[:2]
