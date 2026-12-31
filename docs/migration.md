@@ -10,9 +10,9 @@
 | RepairTeam/NsqConnector | transports.py | NSQ V2 IDENTIFY/TLS/AUTH/SUB/RDY/NOP/FIN/REQ、重连；本地协议服务验证心跳与连续收取。TLS 与生产认证仍待真实服务联调 |
 | MessageBridge/Types、Commands、PluginMain | transports.py、runtime.py、main.py | 保持 snake_case 包结构、Bearer 头、群消息转发、玩家列表关联、聊天／进退／死亡／进度事件，新增持久化入服消息回执与离服撤回。`查询` 在在线名单明确且稳定时收齐回复即返回，最长等待 10 秒，回复“X 玩家列表：”“X 没有玩家在线！”或“查询超时！”，`事件` 的状态和开关回复与 .NET 一致。差异有两处：QQ 官方群消息不带发送者的群身份，所以修改开关改为检查 `admin_ids`，查看状态不限身份；转发给游戏的群消息不带真实群名，使用消息桥的 `name` |
 | GitHubBridge/EventDispatch、ServerlessMQ、ShortLinkApi | github_bridge.py、runtime.py、transports.py | 恢复默认分支、机器人账号和 issue 动作筛选，支持点目录源码推送及元数据过滤、PR 合并摘要、中文图片卡片、头像与统计、短链及 Cloudflare Access 鉴权。兼容原 MQ 包和签名 Webhook，按仓库路由并隔离私有仓库 |
-| DailySummary | summaries.py、state.py、runtime.py、main.py | 明确授权群记录、北京时间日期范围、定时重试、超时与清理。生成失败后在下次定时任务前分散重试，重启后沿用原来的次数和时间。提示词、按消息切段、分段摘要合并、输出标题以及手动总结的回执、超时和失败提示与 .NET 一致，未开启的群不回应。.NET 的独立 `Model` 改为可选的 `summary.provider_id`，需手动填写；原 LiteDB 聊天历史尚待导入 |
+| DailySummary | summaries.py、state.py、runtime.py、main.py | 仅记录授权群的消息。按北京时间切分日期，分段合并摘要，核对待办原话。重启可恢复已登记的当期任务和重试。原独立模型可通过 `summary.provider_id` 指定，原 LiteDB 历史尚未导入 |
 | PushPanel/PushRules | push_rules.py、views/push-rules、AstrBot 插件 Web API | 迁移五组规则的可视化编辑，复用 Dashboard 鉴权。保存后更新运行配置，提供输入校验、写盘失败回滚和版本冲突检测。原 /api/rules 由插件扩展 API 承接 |
-| AIChat/ExportFunctions | AstrBot 原生模型 + huaji_calendar、huaji_query 工具 | 保留单轮提问命令 `/问`，提供只读业务工具。原多模态、引用会话、人设/MCP 由 AstrBot 原生能力承担，未做与 .NET 逐条行为等价验证 |
+| AIChat/ExportFunctions | AstrBot 原生模型、只读查询和 QQ 引用 | `/问` 支持单条可核实的机器人文字引用。常见查询直接访问业务服务。多模态、人设和 MCP 未做与 .NET 逐条行为等价验证 |
 
 ## 更新群内命令
 
@@ -25,7 +25,7 @@
 ## 尚待迁移
 
 - FlueBridge / huaji-agent 的签名入站、Cloudflare Queue 回执、远程命令、D1 数据及工作流。
-- 原 AIChat 的图片处理、引用追问和历史会话重建。
+- 原 AIChat 的图片处理和完整历史会话重建。
 - 日期计算、ASCII 艺术字与自动收集各插件 ExportFunctions 的 AI 工具机制。
 - 原 LiteDB 聊天记录、AI 会话与日报状态的数据导入。
 
