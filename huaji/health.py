@@ -170,6 +170,7 @@ class Health:
         return {
             **report,
             "summaries": self._summaries(local_time),
+            "news_ranking": bot.store.get("juya:ranking") if bot.news else None,
             "upstreams": upstreams,
             "deferred_github": deferred,
             "last_inbound": self.last_inbound,

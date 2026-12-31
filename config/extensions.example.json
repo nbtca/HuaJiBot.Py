@@ -2,7 +2,8 @@
   "news": {
     "enabled": true,
     "sessions": [],
-    "llm_rank": true
+    "llm_rank": true,
+    "fallback_provider_id": ""
   },
   "calendar_reminders": [],
   "club": {

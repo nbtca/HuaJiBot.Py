@@ -151,6 +151,18 @@ class HuajiPlugin(Star):
                 origin, text, prompt, provider_id=self.config["summary"]["provider_id"]
             )
 
+        backup = self.config["news"]["fallback_provider_id"].strip()
+
+        async def news_fallback(origin, text, prompt):
+            primary = self.config["summary"]["provider_id"] or (
+                await self.context.get_current_chat_provider_id(umo=origin)
+            )
+            if primary == backup:
+                raise ValueError("Duplicate news provider")
+            return await self._generate(
+                origin, text, prompt, provider_id=backup, isolated=True
+            )
+
         try:
             await self.services.start()
             runtime = Runtime(
@@ -164,6 +176,7 @@ class HuajiPlugin(Star):
                 send_receipt=send,
                 platform=self.context.get_platform_inst,
                 recall=qq_delivery.recall,
+                news_fallback=news_fallback if backup else None,
             )
             await runtime.start()
         except BaseException:

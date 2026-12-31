@@ -103,8 +103,9 @@ def parse_feed(data):
 
 
 class News:
-    def __init__(self, runtime, cfg, llm=None):
+    def __init__(self, runtime, cfg, llm=None, fallback=None):
         self.llm = llm if cfg.get("llm_rank", True) else None
+        self.fallback = fallback
         self.r = runtime
         self.store = runtime.store
         self.lock = asyncio.Lock()
@@ -131,6 +132,35 @@ class News:
         for origin in allowed:
             if overrides.get(origin, origin in self.sessions):
                 yield origin
+
+    async def _rank(self, origin, pool):
+        data = json.dumps(
+            [
+                dict(
+                    id=i,
+                    title=s.title[:140],
+                    section=s.section[:30],
+                    detail=s.detail[:120],
+                )
+                for i, s in enumerate(pool)
+            ],
+            ensure_ascii=False,
+        )
+        async with asyncio.timeout(20):
+            try:
+                async with asyncio.timeout(10 if self.fallback else None):
+                    return reorder(pool, await self.llm(origin, data, PROMPT)), "model"
+            except Exception as exc:
+                if (
+                    not self.fallback
+                    or not self.r.allowed(origin)
+                    or not self.receives(origin)
+                ):
+                    raise
+                self.r.log("Juya primary ranking failed: " + type(exc).__name__)
+                return reorder(
+                    pool, await self.fallback(origin, data, PROMPT)
+                ), "backup"
 
     async def compile(self, feeds):
         today = str(datetime.now(TZ).date())
@@ -166,26 +196,13 @@ class News:
                 pool = [s for s in rows if s.score > 10][:30]
                 if len(pool) > quota(total):
                     self.store.set("juya:ranked", day)
-                    data = [
-                        dict(
-                            id=i,
-                            title=s.title[:140],
-                            section=s.section[:30],
-                            detail=s.detail[:120],
-                        )
-                        for i, s in enumerate(pool)
-                    ]
                     try:
-                        async with asyncio.timeout(20):
-                            answer = await self.llm(
-                                origin, json.dumps(data, ensure_ascii=False), PROMPT
-                            )
-                        rows = reorder(pool, answer) + rows[len(pool) :]
-                        status = "model"
+                        ranked, status = await self._rank(origin, pool)
+                        rows = ranked + rows[len(pool) :]
                     except Exception as exc:
                         status = "fallback"
                         self.r.log("Juya ranking fallback: " + type(exc).__name__)
-            cached[day] = render(day, feed, rows, ranked=status == "model")
+            cached[day] = render(day, feed, rows, ranked=status in {"model", "backup"})
             coverage[day] = quality
             if day == today:
                 updates["juya:ranking"] = {"day": day, "status": status}

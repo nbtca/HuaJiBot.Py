@@ -34,8 +34,10 @@
 
 开启 `llm_rank`（默认开启）且有自动播报群时，今日版超过 15 条并有多余候选才请求模型。优先使用 `summary.provider_id`，留空时按白名单顺序使用首个播报群的模型。最多提交 30 条公开标题、栏目和每条最多 120 字符的正文摘录，不发送群聊内容。
 
-每期最多尝试一次，手动查询和自动轮询都可触发。模型只能返回候选编号的完整排列，不能改写正文。超过 20 秒或返回格式错误时使用本地规则。设 `llm_rank` 为 `false` 可关闭早报的模型调用。
+每期只启动一轮排序，手动查询和自动轮询都可触发。模型只能返回候选编号的完整排列，不能改写正文。设 `llm_rank` 为 `false` 可关闭早报的模型调用。
 
-排查选稿时可查看插件数据库的 `juya:ranking`。`day` 是期刊日期，`status` 为 `model` 表示本期缓存采用了模型的排序，`fallback` 表示尝试失败后采用本地规则，`rules` 表示直接采用本地规则。`juya:ranked` 只记录尝试日期。
+可将 `news.fallback_provider_id` 设为另一个 AstrBot 对话模型的 ID。留空时只请求主模型，最多等待 20 秒。配置备用模型后，主模型在 10 秒内没有返回有效排序时，插件会用剩余时间请求一次备用模型，两次请求合计最多 20 秒。都不可用时按本地规则选稿。备用模型仅接收公开候选新闻，不接收群聊总结、提问和引用内容。
+
+查看 `/healthz` 的 `news_ranking` 或插件数据库的 `juya:ranking` 可确认最近一次选稿结果。`day` 是期刊日期，`status` 为 `model` 或 `backup` 表示采用了主模型或备用模型的排序，`fallback` 表示尝试失败后采用本地规则，`rules` 表示直接采用本地规则。`juya:ranked` 只记录尝试日期。
 
 无需额外依赖或数据库迁移。运行 `python -m pytest tests/test_news.py tests/test_news_selection.py tests/test_news_quality.py tests/test_news_card.py` 进行离线测试。

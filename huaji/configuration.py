@@ -6,7 +6,12 @@ from urllib.parse import urlsplit
 SATURDAY_V3 = "https://api.nbtca.space/v3"
 
 DEFAULT_EXTENSIONS = {
-    "news": {"enabled": True, "sessions": [], "llm_rank": True},
+    "news": {
+        "enabled": True,
+        "sessions": [],
+        "llm_rank": True,
+        "fallback_provider_id": "",
+    },
     "calendar_reminders": [],
     "club": {
         "daily": True,

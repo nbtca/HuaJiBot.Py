@@ -53,6 +53,7 @@ class Runtime:
         send_receipt=None,
         recall=None,
         platform=None,
+        news_fallback=None,
     ):
         self.config, self.services, self.log = config, services, log
         self.send, self.send_media = send, send_media
@@ -91,7 +92,7 @@ class Runtime:
         self.news = None
         if config.get("news", {}).get("enabled", True):
             try:
-                self.news = News(self, config.get("news", {}), llm)
+                self.news = News(self, config.get("news", {}), llm, news_fallback)
             except BaseException:
                 self.store.close()
                 raise
