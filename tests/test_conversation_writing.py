@@ -92,6 +92,36 @@ async def test_the_english_repair_example_opens_the_booking_guide(bot):
     assert "维修记录" in bot.generate.await_args.args[1]
 
 
+async def test_booking_steps_stay_separate_from_planned_retirements(bot):
+    bot.runtime.documents.source.load.return_value = [
+        page(
+            "repair/index",
+            "# 维修\n## 维修日\n现场义修。\n## 报修与工单\n点预约维修，提交表单。\n"
+            "维修记录里能查进度。\n早年的两个入口已停止维护并计划下线。\n## 软件\n下载工具。",
+        )
+    ]
+    await bot.dispatch("ai", "电脑坏了，计协现在怎么预约维修？", GROUP, "u")
+    evidence = bot.generate.await_args.args[1]
+    assert "提交表单" in evidence and "查进度" in evidence
+    assert all(word not in evidence for word in ("下线", "现场义修", "下载工具"))
+    await bot.dispatch("ai", "计协预约维修的旧入口下线了吗？", GROUP, "u")
+    assert "已停止维护并计划下线" in bot.generate.await_args.args[1]
+
+
+async def test_booking_keeps_new_requirements_and_handles_a_renamed_heading(bot):
+    source = bot.runtime.documents.source
+    for heading in ("报修", "线上申请"):
+        bot.generate.reset_mock()
+        source.load.return_value = [
+            page(
+                "repair/index",
+                f"# 维修\n## {heading}\n预约维修须先选时段。\n提交后可查维修记录。",
+            )
+        ]
+        await bot.dispatch("ai", "怎么报修？", GROUP, "u")
+        assert "先选时段" in bot.generate.await_args.args[1]
+
+
 @pytest.mark.parametrize(
     "question,subject",
     [

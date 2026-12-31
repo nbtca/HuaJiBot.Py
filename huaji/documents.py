@@ -3,7 +3,7 @@
 import asyncio
 import posixpath
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .ai_port import person_query, scope_notice
 from .public_roles import is_office_question, office_answer, public_roles
@@ -313,10 +313,26 @@ def _evidence_terms(query, original, terms):
     if "投稿" in query:
         terms.update(("创建", "pr", "pull request", "评审", "修改", "合并"))
     if "报修" in query or "预约维修" in query:
-        terms.update(("报修与工单", "登录", "注册", "维修记录", "提交表单"))
+        terms.update(("报修与工单", "预约维修", "登录", "注册", "维修记录", "提交表单"))
     if "合作" in query:
         terms.update(("参与", "负责", "现场"))
     return terms
+
+
+def _booking_guide(page):
+    lines = []
+    for line in page.lines:
+        if line.startswith("## "):
+            if lines:
+                break
+            if "报修" in line:
+                lines.append(line)
+        elif lines and not re.match(r"(?:早年|以前|旧版).*(?:停止维护|计划下线)", line):
+            lines.append(line)
+    text = "\n".join(lines)
+    if "预约维修" not in text or "维修记录" not in text:
+        return page
+    return replace(page, lines=tuple(lines), body=text.lower())
 
 
 def _rank(pages, query, summary):
@@ -364,12 +380,15 @@ def _rank(pages, query, summary):
         ):
             continue
         distinct.setdefault(page.title, page)
-    if summary or not distinct:
+    if summary:
         return list(distinct.values()), terms
     if (
         not history
         and re.search(r"预约维修|怎么报修|如何报修", original)
-        and not re.search(r"小程序|维修日|现场|以前", original)
+        and not re.search(
+            r"小程序|维修日|现场|以前|早年|旧|下线|停用|停止维护|repair\.nbtca\.space",
+            original,
+        )
     ):
         for page in pages:
             if (
@@ -377,7 +396,9 @@ def _rank(pages, query, summary):
                 and "预约维修" in page.body
                 and "维修记录" in page.body
             ):
-                return [page], _evidence_terms(query, original, terms)
+                return [_booking_guide(page)], _evidence_terms(query, original, terms)
+    if not distinct:
+        return [], terms
     if len(distinct) > 1 and re.fullmatch(
         r"[^?？。；;]*(?:关系|(?:同一|一个)(?:东西|项目|服务|系统|活动))(?:吗|呢)?[?？。]?",
         original.strip(),
@@ -586,6 +607,14 @@ async def answer_question(runtime, generate, origin, text, prompt, **options):
     answer = ""
     if text:
         options["isolated"] = True
+        guide = prompt + _GUIDE
+        if english and any(page.path == "about/join.md" for page in pages):
+            guide += (
+                "\nFor membership questions, give the main sign-up opportunity and say "
+                "where to check this year's requirements. Open events let students meet "
+                "the club. Don't present attendance as a way to register. Only mention "
+                "open-source projects if asked about contributing."
+            )
         answer = await generate(
             origin,
             text
@@ -595,7 +624,7 @@ async def answer_question(runtime, generate, origin, text, prompt, **options):
                 else "\n\n以下是公开文档摘录。\n"
             )
             + references,
-            prompt + _GUIDE,
+            guide,
             **options,
         )
     if not answer and not reminder:
