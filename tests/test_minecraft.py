@@ -316,3 +316,24 @@ async def test_official_group_receipt_uses_the_current_adapter():
         await delivery.send(ORIGIN, "joined")
     with pytest.raises(ValueError):
         delivery.resolve("bot:FriendMessage:user")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "bridge, source, expected",
+    [
+        ({**CLIENT, "name": "生电服"}, "Server", "生电服"),
+        ({**CLIENT, "name": "生电服"}, "GTO", "GTO"),
+        (CLIENT, "Server", "Server"),
+    ],
+)
+async def test_forwarded_chat_server_name(tmp_path, bridge, source, expected):
+    bot = runtime(tmp_path)
+    try:
+        packet = event("player_chat", source)
+        packet["data"]["message"] = "hello"
+        await bot.minecraft_event(bridge, packet)
+        await bot.delivery_once()
+        bot.send.assert_awaited_once_with(ORIGIN, f"[{expected}] <Player> hello")
+    finally:
+        await bot.close()

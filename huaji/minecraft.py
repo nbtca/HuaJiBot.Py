@@ -78,7 +78,7 @@ class MinecraftEvents:
         self.store.set_many(changes)
 
     def receive(self, cfg, value):
-        text = minecraft_message(value)
+        text = minecraft_message(value, cfg.get("name"))
         if text is None:
             return
         # Direct callers can also supply ordinary, untagged protocol dictionaries.
