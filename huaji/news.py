@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 import time
 from datetime import date, datetime
 from html.parser import HTMLParser
@@ -17,36 +18,40 @@ CACHE = "juya:selection:v1"
 
 
 class Overview(HTMLParser):
-    """Read only the overview, skipping reference numbers and external links."""
+    """Match overview items to the source excerpts by their original URLs."""
 
     def __init__(self):
         super().__init__()
         self.active = False
-        self.skip = False
+        self.skip = ""
         self.parts = []
         self.entries = []
         self.details = {}
         self.url = ""
         self.section = ""
         self.detail_url = ""
+        self.reference = ""
 
     def handle_starttag(self, tag, attrs):
         if tag in ("h2", "h3", "li"):
             self.url = ""
+            self.reference = ""
         if tag == "a" and (self.active or not self.url):
             self.url = dict(attrs).get("href") or ""
         if tag in ("h2", "h3", "li", "blockquote"):
             self.parts = []
-        if tag in ("a", "code", "script", "style"):
-            self.skip = True
+        if tag in ("code", "script", "style"):
+            self.skip = tag
 
     def handle_data(self, data):
-        if not self.skip:
+        if self.active and self.skip == "code" and re.fullmatch(r"#[0-9]{1,4}", data):
+            self.reference = data[1:]
+        elif not self.skip and data.strip() != "↗":
             self.parts.append(data)
 
     def handle_endtag(self, tag):
-        if tag in ("a", "code", "script", "style"):
-            self.skip = False
+        if tag == self.skip:
+            self.skip = ""
         if tag not in ("h2", "h3", "li", "blockquote"):
             return
         text = " ".join("".join(self.parts).split())
@@ -58,10 +63,12 @@ class Overview(HTMLParser):
             else:
                 self.detail_url = self.url
         elif tag == "blockquote" and self.detail_url:
-            self.details[self.detail_url] = text[:120]
+            self.details[self.detail_url] = text
             self.detail_url = ""
         elif tag == "li" and self.active and text:
-            self.entries.append((self.section or "要闻", text, self.url))
+            self.entries.append(
+                (self.section or "要闻", text, self.url, self.reference)
+            )
 
 
 def parse_feed(data):
@@ -85,8 +92,8 @@ def parse_feed(data):
         overview.close()
         description = (item.findtext("description") or "").strip()
         stories = [
-            Story(section, title, url, overview.details.get(url, ""))
-            for section, title, url in overview.entries
+            Story(section, title, url, overview.details.get(url, ""), reference)
+            for section, title, url, reference in overview.entries
         ]
         if stories or description:
             editions[day] = (stories, description)
@@ -126,18 +133,28 @@ class News:
                 yield origin
 
     async def compile(self, feeds):
-        # Freeze each day's choices across RSS edits, concurrent queries and restarts.
         today = str(datetime.now(TZ).date())
         cached = self.store.get("juya:editions", {})
-        result = {}
+        coverage = self.store.get("juya:coverage", {})
+        history = {
+            day: ([Story("", t) for t in re.findall(r"^\d+\. (.+)", body, re.M)], "")
+            for day, body in cached.items()
+            if day in feeds
+        }
+        updates = {}
         for day, feed in feeds.items():
             if day > today:
                 continue
-            if day in cached:
-                result[day] = cached[day]
+            stories, _ = feed
+            total = len(stories)
+            quality = [total, sum(bool(s.detail) for s in stories)]
+            if day in cached and day not in coverage:
+                previous = re.search(r"今日共 (\d+) 条", cached[day])
+                coverage[day] = [int(previous[1]) if previous else 0, -1]
+            if day in cached and quality <= coverage[day]:
                 continue
-            rows = candidates(day, feeds)
-            total = len(feed[0])
+            rows = candidates(day, {**history, day: feed})
+            status = "rules"
             if (
                 day == today
                 and total > 15
@@ -154,7 +171,7 @@ class News:
                             id=i,
                             title=s.title[:140],
                             section=s.section[:30],
-                            detail=s.detail,
+                            detail=s.detail[:120],
                         )
                         for i, s in enumerate(pool)
                     ]
@@ -164,10 +181,18 @@ class News:
                                 origin, json.dumps(data, ensure_ascii=False), PROMPT
                             )
                         rows = reorder(pool, answer) + rows[len(pool) :]
+                        status = "model"
                     except Exception as exc:
+                        status = "fallback"
                         self.r.log("Juya ranking fallback: " + type(exc).__name__)
-            result[day] = render(day, feed, rows)
-        self.store.set("juya:editions", result)
+            cached[day] = render(day, feed, rows, ranked=status == "model")
+            coverage[day] = quality
+            if day == today:
+                updates["juya:ranking"] = {"day": day, "status": status}
+        result = {day: cached[day] for day in sorted(cached, reverse=True)[:10]}
+        updates["juya:editions"] = result
+        updates["juya:coverage"] = {d: coverage[d] for d in result if d in coverage}
+        self.store.set_many(updates)
         return result
 
     async def refresh(self):
@@ -177,12 +202,12 @@ class News:
             if now < state.get("next", 0):
                 return state.get("issues", {})
             headers = {}
-            for key, header in (
-                ("etag", "If-None-Match"),
-                ("modified", "If-Modified-Since"),
-            ):
-                if state.get(key):
-                    headers[header] = state[key]
+            # A 304 on the first refresh after an upgrade would preserve title-only cards.
+            if self.store.get("juya:coverage"):
+                if state.get("etag"):
+                    headers["If-None-Match"] = state["etag"]
+                if state.get("modified"):
+                    headers["If-Modified-Since"] = state["modified"]
             delay = 300
             try:
                 async with self.r.services.http.get(
@@ -228,6 +253,10 @@ class News:
         accepted = self.store.namespace("accepted:" + prefix)
         targets = [origin for origin in subscribers if not accepted.get(origin)]
         if targets and (body := (await self.refresh()).get(day)):
+            if body.startswith("【橘鸦 AI 早报】") and not re.search(
+                r"^1\. ", body, re.M
+            ):
+                return
             image = await self.card(day, body) if self.r.send_media else None
             payload = (
                 {"image": image, "caption": f"https://daily.juya.uk/issues/{day}/"}

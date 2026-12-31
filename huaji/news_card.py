@@ -34,8 +34,10 @@ def _sections(body, day):
         if label := re.fullmatch(r"【(.{1,20})】", line):
             groups.append((label[1], []))
         elif groups and line.startswith(f"{count + 1}. "):
-            groups[-1][1].append(line.split(". ", 1)[1])
+            groups[-1][1].append([line.split(". ", 1)[1]])
             count += 1
+        elif groups and groups[-1][1] and line.startswith("  "):
+            groups[-1][1][-1].append(line.strip())
         elif stats := re.fullmatch(r"今日共 (\d+) 条，精选 (\d+) 条", line):
             if count and count == int(stats[2]) and all(items for _, items in groups):
                 return groups, count, int(stats[1])
@@ -130,21 +132,33 @@ def render_news(directory, day, body):
     def font(size, bold=False):
         return CardFont(size, bold)
 
+    rich = any(len(item) > 1 for _, items in groups for item in items)
     rows = []
     y = 386
     number = 0
     for label, items in groups:
         rows.append((y, label, None, None))
-        y += 69
-        for title in items:
+        y += 58 if rich else 69
+        for title, *notes in items:
             number += 1
-            size = next(
-                (s for s in (41, 39, 37) if font(s).getlength(title) <= COLUMN), 41
+            size = (
+                36
+                if rich
+                else next(
+                    (s for s in (41, 39, 37) if font(s).getlength(title) <= COLUMN), 41
+                )
             )
             lines = _wrap(title, font(size))
             rows.append((y, number, lines, size))
-            y += 59 * len(lines) + 16
-        y += 27
+            y += (46 if rich else 59) * len(lines)
+            for note in notes:
+                source = note.startswith("来源 ")
+                size = 27 if source else 31
+                lines = _wrap(note, font(size))
+                rows.append((y, None, lines, size))
+                y += (size + 9) * len(lines)
+            y += 16
+        y += 14 if rich else 27
     if y > 4300:
         return None
     image = Image.new("RGB", (WIDTH, y + 167), PAPER)
@@ -176,10 +190,13 @@ def render_news(directory, day, body):
                 (117 + font(37, True).getlength(key), top + 19, 1018, top + 21),
                 fill=RULE,
             )
+        elif key is None:
+            for j, line in enumerate(lines):
+                text(135, top + 18 + j * (size + 9), line, size, MUTED)
         else:
             text(62, top + 21, f"{key:02d}", 33, MUTED, True)
             for j, line in enumerate(lines):
-                text(135, top + 21 + j * 59, line, size)
+                text(135, top + 21 + j * (46 if rich else 59), line, size)
     draw.rectangle((62, y, 1018, y + 2), fill=INK)
     text(62, y + 55, "来源  橘鸦 Juya", 30, bold=True)
     text(1018, y + 55, f"daily.juya.uk/issues/{day}/", 28, ACCENT, True, True)
