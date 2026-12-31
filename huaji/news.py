@@ -292,13 +292,15 @@ class News:
         latest = max((d for d in issues if d <= today), default=None)
         if not latest:
             return "暂未获取到橘鸦早报，请稍后再试。"
-        note = (
-            "RSS 暂不可用，以下为缓存。\n"
-            if self.store.get(CACHE, {}).get("failures")
-            else ""
-        )
+        failed = self.store.get(CACHE, {}).get("failures")
         if latest != today:
-            note += "暂未获取到今日版，以下为最近一期。\n"
+            note = (
+                "今天的早报没取到，先看缓存里的最近一期。\n"
+                if failed
+                else "今天的早报还没取到，先看最近一期。\n"
+            )
+        else:
+            note = "这次没能更新，先看今天的缓存。\n" if failed else ""
         if (
             arg != "文字"
             and reply_card
