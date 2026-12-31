@@ -45,6 +45,7 @@ FILES = [
     "huaji/transports.py",
     "huaji/runtime.py",
     "huaji/summaries.py",
+    "huaji/summary_evidence.py",
     "huaji/configuration.py",
     "metadata.yaml",
     "requirements.txt",
