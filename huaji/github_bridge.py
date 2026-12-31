@@ -336,7 +336,7 @@ class GitHubPresentation:
 
     def _render_cached(self, post, fonts, rows, avatar, emoji_images):
         digest = hashlib.sha256(
-            b"card-assets-v6" + repr(post).encode() + (avatar or b"")
+            b"card-assets-v7" + repr(post).encode() + (avatar or b"")
         )
         for value, data in sorted(emoji_images.items()):
             digest.update(value.encode() + data)
@@ -486,7 +486,7 @@ GUTTER = 60
 CONTENT_WIDTH = WIDTH - GUTTER - 20
 FOOTER = 52
 MIN_HEIGHT, MAX_HEIGHT = 200, 600
-WHITE, MUTED, FAINT = "#ffffff", "#8b949e", "#6e7681"
+WHITE, MUTED, FAINT = "#ffffff", "#8b949e", "#a7a9b5"
 CHANGE_COLORS = ("#2cbe4e", "#eb2431", "#ffc000")
 
 
@@ -499,7 +499,7 @@ def card_fonts(configured="", emoji_images=None):
         "subtitle": font(19, comic=True),
         "heading": font(20, True),
         "body": font(16),
-        "sha": font(13),
+        "sha": font(15),
         "footer": font(20),
     }
 
@@ -517,7 +517,8 @@ def card_rows(post, fonts):
         rows.append([(prefix, post.color, heading_font), (first, WHITE, heading_font)])
         rows += [[(line, WHITE, heading_font)] for line in lines[1:]]
     elif post.kind == "push":
-        rows.append([(heading, WHITE, heading_font)])
+        for line in wrap_text(heading, heading_font, width, 3):
+            rows.append([(line, WHITE, heading_font)])
     for commit, subject in post.commits:
         if not commit:
             rows.append([(subject, FAINT, sha)])

@@ -247,6 +247,25 @@ class CardFont:
                     (round(x), round(y + ascent - self.size * 0.9)),
                     rendered,
                 )
+            elif value in ("☑", "☑️"):
+                side = self.size - 1
+                left, top = round(x), round(y)
+                stroke = max(1, self.size // 10)
+                draw.rounded_rectangle(
+                    (left, top, left + side, top + side),
+                    radius=stroke,
+                    outline=fill,
+                    width=stroke,
+                )
+                draw.line(
+                    [
+                        (left + side * 0.22, top + side * 0.5),
+                        (left + side * 0.43, top + side * 0.72),
+                        (left + side * 0.8, top + side * 0.3),
+                    ],
+                    fill=fill,
+                    width=stroke + 1,
+                )
             else:
                 # Preserve meaning without drawing a missing-glyph box offline.
                 if value not in self._labels:
