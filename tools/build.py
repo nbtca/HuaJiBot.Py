@@ -26,6 +26,7 @@ FILES = [
     "docs/news.md",
     "huaji/routing.py",
     "huaji/services.py",
+    "huaji/weather.py",
     "huaji/state.py",
     "huaji/health.py",
     "huaji/business.py",

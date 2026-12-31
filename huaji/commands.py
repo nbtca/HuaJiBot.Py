@@ -1,13 +1,23 @@
 """Framework-independent command handling for already parsed QQ messages."""
 
+import re
 from datetime import datetime, timedelta
 
 from . import REVISION, VERSION
 from .business import PORTAL_URL
 from .codex_reset import latest_reset
 from .routing import EVENTS, SUMMARY_DAYS, parse_detail, parse_weeks
-from .services import TZ, detail_text, next_text, schedule_text
+from .services import TZ, daily_schedule, detail_text, next_text, schedule_text
 from .summaries import SummaryError
+from .weather import weather_answer
+
+_DAY = {"昨天": -1, "今天": 0, "今日": 0, "明天": 1, "明日": 1, "后天": 2}
+_SCHEDULE = re.compile(
+    r"(?:社团|协会|nbtca)?(昨天|今天|今日|明天|明日|后天)?(?:社团|协会|nbtca)?"
+    r"(?:的)?(?:有哪些|有什么|有没有)?(?:日程|活动|安排)(?:安排)?"
+    r"(?:有哪些|是什么|有什么|吗|在哪里|在什么地方|几点开始)?"
+    r"(?:[？?，,](?:请)?(?:给出|附上|告诉我|列出)?(?:具体的?)?(?:时间|地点|时间和地点))?"
+)
 
 HELP = """【日常查询】
 • 日程 [周数]（/schedule）：查看社团日程，默认未来 1 周，负数查过去
@@ -46,6 +56,36 @@ class Commands:
     async def players(self, origin):
         result = await self.runtime.players(origin)
         return result if result is not None else await self.services.minecraft()
+
+    async def _lookup(self, origin, question):
+        text = "".join(question.lower().split()).rstrip("。？?!！")
+        text = re.sub(
+            r"^(?:请问[，,]?|请|帮我)?(?:查一下|查查|查询|看看|列出)?", "", text
+        )
+        if match := _SCHEDULE.fullmatch(text):
+            if day := match[1]:
+                return await self.services.calendar(daily_schedule, _DAY[day])
+            return await self.services.calendar(schedule_text, 1)
+        if re.fullmatch(
+            r"(?:最近|下一次)(?:的)?(?:社团)?(?:日程|活动)(?:是什么|在什么时候)?", text
+        ):
+            return await self.services.calendar(next_text)
+        if re.fullmatch(
+            r"(?:现在|目前|当前)?(?:有哪些|有什么|进行中的)?(?:维修)?工单(?:列表|有哪些|情况)?",
+            text,
+        ):
+            return await self.runtime.ticket_reply(origin) or "本群未开启工单查询。"
+        if re.fullmatch(
+            r"(?:mc|我的世界|游戏)?(?:服务器)?(?:现在|目前)?(?:有谁在线|有几个人在线|有哪些玩家在线|在线玩家|谁在线)",
+            text,
+        ):
+            return await self.players(origin)
+        if text in ("早报", "今天的早报", "ai早报", "今天的ai早报"):
+            news = self.runtime.news
+            return await news.command("") if news else "AI 资讯未启用"
+        if text in ("codex额度重置", "codex额度重置公告", "codex最新重置公告"):
+            return await latest_reset(self.services)
+        return await weather_answer(self.services, question, datetime.now(TZ))
 
     def minecraft_rules(self, origin):
         return [
@@ -152,6 +192,9 @@ class Commands:
                 return "用法：/问 问题"
             if len(argument) > 2000:
                 return "问题请限制在 2000 字以内。"
+            result = await self._lookup(origin, argument)
+            if result is not None:
+                return result if self.runtime.allowed(origin) else None
             answer = await self.generate(
                 origin,
                 argument,

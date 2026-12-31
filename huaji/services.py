@@ -169,6 +169,16 @@ def schedule_text(cal, now, weeks=1):
     return f"{span}的日程：\n{listing}\n\n发送「日程详情 序号{hint}」查看详细信息"
 
 
+def daily_schedule(cal, now, offset):
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(
+        days=offset
+    )
+    rows = occurrences(cal, start, start + timedelta(days=1))
+    if not rows:
+        return f"{start:%m-%d} 没有日程。"
+    return "\n\n".join(event_block(row, now, True) for row in rows)
+
+
 def next_text(cal, now):
     rows = occurrences(cal, now, now + timedelta(days=14))
     return event_block(rows[0], now) if rows else "没有日程"
