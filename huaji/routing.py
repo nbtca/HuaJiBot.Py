@@ -120,13 +120,13 @@ class Gate:
         self.last = OrderedDict()
         self.seen = OrderedDict()
 
-    def enter(self, origin, sender, message_id, cooldown):
-        """Return True to admit, None to drop silently, or the seconds left in cooldown."""
+    def enter(self, origin, sender, message_id, cooldown, *, busy_key=None):
+        """Return True to admit, None for a replay, False if busy, or the cooldown in seconds."""
         now = time.monotonic()
         expire(self.seen, now)
         expire(self.last, now, max(300, cooldown))
         key = (origin, message_id)
-        if message_id and key in self.seen or origin in self.busy:
+        if message_id and key in self.seen:
             return None
         if message_id:
             self.seen[key] = now
@@ -134,10 +134,14 @@ class Gate:
         waited = now - self.last.get(user, -1e10)
         if waited < cooldown:
             return cooldown - waited
+        if busy_key is None:
+            busy_key = origin
+        if busy_key in self.busy:
+            return False
         self.last[user] = now
         self.last.move_to_end(user)
-        self.busy.add(origin)
+        self.busy.add(busy_key)
         return True
 
-    def leave(self, origin):
-        self.busy.discard(origin)
+    def leave(self, busy_key):
+        self.busy.discard(busy_key)

@@ -122,6 +122,7 @@ class HuajiPlugin(Star):
         self.services = Services(self.config)
         self.gate = Gate()
         self.ai_gate = Gate()
+        self._answer_slots = asyncio.Semaphore(3)
         self.authorization_gate = Gate()
         self._lifecycle = asyncio.Lock()
         self.runtime = self.commands = None
@@ -191,9 +192,13 @@ class HuajiPlugin(Star):
         return response.completion_text or ""
 
     async def _answer(self, origin, text, prompt, **options):
-        return await self._generate(
-            origin, text, prompt + "\n" + CONVERSATION_POLICY, **options
-        )
+        runtime = self.runtime
+        async with self._answer_slots:
+            if runtime is not self.runtime or (runtime and not runtime.allowed(origin)):
+                return ""
+            return await self._generate(
+                origin, text, prompt + "\n" + CONVERSATION_POLICY, **options
+            )
 
     async def initialize(self):
         async with self._lifecycle:
@@ -413,6 +418,8 @@ class HuajiPlugin(Star):
             slot = (origin, sender, "text")
         elif command == "detail":
             slot = (origin, sender, "detail")
+        # Questions share ordinary cooldowns and message IDs, but not a group-wide lock.
+        busy_key = (origin, sender, "ai") if command == "ai" else slot
         wait = gate.enter(
             slot,
             sender,
@@ -420,15 +427,17 @@ class HuajiPlugin(Star):
             0
             if authorization or command == "help"
             else max(0, int(self.config.get("cooldown_seconds", 10))),
+            busy_key=busy_key,
         )
         if wait is None:
             return
         if wait is not True:
-            await event.send(
-                event.plain_result(
-                    f"我知道你很急，但是你先别急，{math.ceil(wait)}秒后再逝"
-                ).use_markdown(False)
+            message = (
+                "上一条请求还在处理，稍后再试吧。"
+                if wait is False
+                else f"我知道你很急，但是你先别急，{math.ceil(wait)}秒后再逝"
             )
+            await event.send(event.plain_result(message).use_markdown(False))
             return
         try:
             started = time.perf_counter()
@@ -456,6 +465,10 @@ class HuajiPlugin(Star):
             if result and (not parts or len(parts) > budget):
                 parts = ["结果超过单次回复上限，请缩小查询范围。"]
             for part in parts:
+                if command == "ai" and (
+                    self.runtime is not runtime or not runtime.allowed(origin)
+                ):
+                    return
                 if can_send and not can_send():
                     return
                 if len(parts) == 1 and await send_rich(
@@ -492,7 +505,7 @@ class HuajiPlugin(Star):
                 message = "请求太多，服务暂时限流了。请稍后再试。"
             await event.send(event.plain_result(message))
         finally:
-            gate.leave(slot)
+            gate.leave(busy_key)
 
     async def dispatch(self, command, argument, event):
         async def reply_image(path, caption):
