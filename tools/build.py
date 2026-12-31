@@ -40,6 +40,7 @@ FILES = [
     "huaji/ticket_card.py",
     "huaji/push_rules.py",
     "huaji/qq_delivery.py",
+    "huaji/qq_replies.py",
     "views/saturday/confirm.html",
     "views/push-rules/index.html",
     "views/push-rules/app.js",

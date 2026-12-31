@@ -19,6 +19,7 @@ from .huaji.configuration import normalize
 from .huaji.documents import answer_question
 from .huaji.push_rules import PushRulesPanel, RulesConflict
 from .huaji.qq_delivery import QQGroupDelivery
+from .huaji.qq_replies import quote_body, safe_text, send_rich
 from .huaji.repair_access import contains_repair
 from .huaji.routing import Gate, is_slash_command, parse_command, parse_weeks
 from .huaji.runtime import Runtime
@@ -86,7 +87,7 @@ def _bot_quote(event):
                 and str(item.get("id") or item.get("message_id") or "") == str(part.id)
                 and bool(part.id)
             )
-        text = (part.message_str or "").strip()
+        text = quote_body(part.message_str or "")
         return (
             text if trusted and len(text) <= 3000 and not contains_repair(text) else ""
         )
@@ -332,7 +333,7 @@ class HuajiPlugin(Star):
             )
             answer = await guarded_reply(text, generate, enabled=True)
             if answer and self._auto_reply_allowed(runtime, origin):
-                await event.send(event.plain_result(answer))
+                await event.send(event.plain_result(safe_text(answer)))
         except Exception as exc:
             logger.warning(f"滑稽自动回复失败：{type(exc).__name__}")
         finally:
@@ -415,12 +416,17 @@ class HuajiPlugin(Star):
             # Send before returning, so stop_event cannot suppress the response.
             if len(result) > 15000:
                 result = "结果超过单次回复上限，请缩小查询范围。"
+            result = safe_text(result)
             for offset in range(0, len(result), 3000):
                 if can_send and not can_send():
                     return
+                if len(result) <= 3000 and await send_rich(
+                    event, command, result, getattr(runtime, "documents", None)
+                ):
+                    break
                 reply = event.plain_result(result[offset : offset + 3000])
-                if command != "ai":
-                    reply.use_markdown(False)
+                if command != "ai" or "\n参考资料" in result:
+                    reply = reply.use_markdown(False)
                 await event.send(reply)
             logger.info(
                 "huaji command %s: dispatch %.0f ms, send %.0f ms",
@@ -434,9 +440,13 @@ class HuajiPlugin(Star):
             # Do not log URLs, tokens, prompts or exception bodies.
             runtime.health.last_command_error = time.time()
             logger.warning(f"滑稽插件命令失败：{type(exc).__name__}")
-            await event.send(
-                event.plain_result("服务暂时不可用，请稍后再试或联系管理员检查配置。")
-            )
+            message = "服务暂时不可用，请稍后再试或联系管理员检查配置。"
+            if (
+                getattr(exc, "status_code", None) == 429
+                or type(exc).__name__ == "RateLimitError"
+            ):
+                message = "请求太多，服务暂时限流了。请稍后再试。"
+            await event.send(event.plain_result(message))
         finally:
             gate.leave(slot)
 

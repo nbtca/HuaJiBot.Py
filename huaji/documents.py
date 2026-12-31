@@ -347,6 +347,9 @@ class Documents:
     def available(self):
         return bool(self._files)
 
+    def title_for(self, url):
+        return next((page.title for page in self._pages if page.url == url), "")
+
     async def lookup(self, query, *, summary=False):
         async with self._lock:
             files = await self.source.load()

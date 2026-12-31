@@ -5,6 +5,8 @@ import base64
 from pathlib import Path
 from urllib.parse import quote
 
+from .qq_replies import safe_text
+
 
 class QQGroupDelivery:
     def __init__(self, context):
@@ -24,7 +26,7 @@ class QQGroupDelivery:
 
     async def send(self, origin, text, image=None):
         api, group_id = self.resolve(origin)
-        payload = {"msg_type": 0, "content": text}
+        payload = {"msg_type": 0, "content": safe_text(text)}
         if image:
             from botpy.http import Route
 

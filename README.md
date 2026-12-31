@@ -59,6 +59,14 @@ HuaJiBot.Py 把 [HuaJiBot.NET](https://github.com/nbtca/HuaJiBot.NET) 的业务�
 
 使用 `/早报` 查看橘鸦 Juya 最新一期，当日内容更新后自动播报至已配置群，每群每天一次。详见[橘鸦早报配置](docs/news.md)。
 
+## 在 QQ 里点选命令
+
+发 `/帮助` 可以点“提问”“昨天的日报”或“看早报”。Minecraft 群会显示“在线玩家”和“转发设置”。点选后先检查输入框里的命令，补全内容再发送。开启个人维修查询后，帮助里还会出现维修入口。
+
+查协会资料时，可以点文档标题读原文，也可以点“追问”，在输入框里补上问题。QQ 会尝试引用刚才的答复。若客户端没带上原文，请手动引用或把问题写完整。手动查询的日报按栏目显示。定时日报保留文字版，早报和工单列表继续用图卡。
+
+这些入口使用 QQ 的[自定义 Markdown](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/type/markdown.html) 和[输入框指令](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/trans/text-chain.html)。群聊里由用户确认发送，无需申请[独立按钮模板](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/trans/msg-btn.html)。若 QQ 明确拒绝原生 Markdown，机器人会改发纯文本。没看到快捷入口时，仍可手动输入命令。
+
 ## QQ 群聊快捷指令面板
 
 插件处理消息，QQ 单独维护输入框里的指令菜单。推送到 main 后，CI 会测试、部署并校验 QQ 网关版本，菜单需要另行更新。nbtca-claw 使用指定群聊面板（group / specific），在开放平台网页编辑全局面板不会同步到这里。
