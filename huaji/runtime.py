@@ -434,7 +434,7 @@ class Runtime:
         """
         if not self.config.get("tickets_enabled"):
             return "工单查询未启用。"
-        if origin not in self.config.get("repair", {}).get("reminder_sessions", []):
+        if not self.repairs.tickets_allowed(origin):
             return ""
         try:
             tickets = await self.tickets()

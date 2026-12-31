@@ -36,25 +36,33 @@ def _sections(text):
     return re.sub(r"(?m)^• ", "- ", text)
 
 
+def _help(text):
+    heading, *groups = text.split("\n\n")
+    if not heading.endswith("群助手】"):
+        return _sections(text)
+    rows = [f"**{heading[1:-1]}**", "点蓝字填入命令，确认后发送。"]
+    for group in groups:
+        title, *items = group.splitlines()
+        links = []
+        for item in items:
+            label, _, cmd = item.partition("　")
+            links.append(_input(cmd, label))
+        rows.append("　".join([f"**{title}**", *links]))
+    return "\n\n".join(rows)
+
+
 def _markdown(command, text, documents=None):
     if command == "help" and text.startswith("【"):
-        actions = [
-            _input("/问 ", "提问"),
-            _input("/总结 昨天", "昨天的日报"),
-            _input("/早报", "看早报"),
-        ]
-        if "Minecraft" in text:
-            actions = [_input("/mc", "在线玩家"), _input("/事件", "转发设置")]
-        if "/维修 绑定" in text:
-            actions.append(_input("/维修", "维修服务"))
-        return "　".join(actions) + "\n\n" + _sections(text)
+        return _help(text)
     if command == "repair" and text.startswith(PREFIX):
         content = text.removeprefix(PREFIX)
         intro = "**" + PREFIX + "**\n\n"
         first, _, last = content.rpartition("\n")
         if _LOGIN.fullmatch(last):
             return intro + first + "\n\n[登录 NBTCA 账号](" + last + ")"
-        if "未开启" in content or "请求较多" in content:
+        if "未开启" in content and "/工单" in content:
+            return intro + content + "\n\n" + _input("/工单", "查看工单")
+        if "未开启" in content or "请求较多" in content or "无法确认" in content:
             return None
         actions = (
             [_input("/维修 绑定", "绑定账号")]

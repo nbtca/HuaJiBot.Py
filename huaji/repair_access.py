@@ -85,13 +85,20 @@ class RepairAccess:
             self.config.get("saturday", {}).get("client_id")
         )
 
-    def allowed(self, origin):
+    def tickets_allowed(self, origin):
         return (
-            self.enabled
-            and self.config.get("tickets_enabled", False)
-            and origin in self.config["allowed_sessions"]
+            self.config.get("tickets_enabled", False)
+            and origin in self.config.get("allowed_sessions", ())
             and origin in self.config["repair"]["reminder_sessions"]
         )
+
+    def allowed(self, origin):
+        return self.enabled and self.tickets_allowed(origin)
+
+    def unavailable(self, origin):
+        if self.tickets_allowed(origin):
+            return "个人维修查询尚未开启。发 /工单 可以查看进行中的工单。"
+        return "本群未开启工单查询。需要报修或查看自己的记录，请到 https://nbtca.space/repair"
 
     def register(self, app):
         app.router.add_get("/saturday/login", self.start, allow_head=False)
@@ -248,8 +255,10 @@ class RepairAccess:
     async def command(self, origin, sender, argument):
         self.prune()
         self.discard_exposed(argument, origin, sender)
-        if not self.allowed(origin) or not sender or sender in {"0", "None", "unknown"}:
-            return "本群未开启 Saturday 查询。"
+        if not self.allowed(origin):
+            return self.unavailable(origin)
+        if not sender or sender in {"0", "None", "unknown"}:
+            return "无法确认你的 QQ 身份，请用本人账号重新发送命令。"
         key = origin, sender
         if argument in {"登录", "绑定"}:
             if key not in self.pending and len(self.pending) >= 256:

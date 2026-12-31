@@ -383,12 +383,15 @@ class HuajiPlugin(Star):
         )
         gate = self.authorization_gate if authorization else self.gate
         slot = (origin, sender, argument.split()[0]) if authorization else origin
+        if command == "help":
+            # Opening help must not use or reset the next action's cooldown.
+            slot = (origin, sender, "help")
         wait = gate.enter(
             slot,
             sender,
             message_id,
             0
-            if authorization
+            if authorization or command == "help"
             else max(0, int(self.config.get("cooldown_seconds", 10))),
         )
         if wait is None:

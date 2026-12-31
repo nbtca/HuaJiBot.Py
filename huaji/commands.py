@@ -21,31 +21,21 @@ _SCHEDULE = re.compile(
     r"(?:[？?，,](?:请)?(?:给出|附上|告诉我|列出)?(?:具体的?)?(?:时间|地点|时间和地点))?"
 )
 
-HELP = """【日常查询】
-• 日程 [周数]（/schedule）：查看社团日程，默认未来 1 周，负数查过去
-• 最近日程（/next）：查看最近一次日程详细信息
-• 日程详情 <序号> [周数]（/detail）：查看日程列表中指定序号的详细信息
-• 工单（/tickets）：查看进行中的维修工单
-• 总结 [今天|昨天|前天]（/summary）：生成群聊总结，默认昨天
-• /问 <问题> 或 /ai <问题>：向 AI 提问
-• 早报：查看橘鸦 AI 早报
-• /codex：查看 Tibo 最新的 Codex 额度重置公告
+HELP = """【其他命令】
+/codex：查看最近一次 Codex 额度重置公告。
+/状态（/status）查看机器人运行状态。
+/公告 内容（/announce）仅限机器人管理员。
+/帮助 返回常用操作。"""
 
-【管理与其他】
-• /公告 <内容>（/announce）：发布本群文本公告（仅管理员）
-• 状态（/status）：查看插件运行状态
-• 帮助（/help）：查看本帮助
+MINECRAFT_HELP = (
+    """【Minecraft】
+/查询（/mc）查看在线玩家和服务器状态。
+/事件（/events）查看哪些游戏消息会转发到群里。
+机器人管理员可用 /事件 聊天 关 停止转发聊天。也可以设置加入、死亡和进度，发送“开”恢复。
 
-中文查询可直接发送。英文命令、提问和管理操作请加 /。"""
-
-MINECRAFT_HELP = """【Minecraft】
-• /codex：查看 Tibo 最新的 Codex 额度重置公告
-• 查询（/mc）：查看服务器在线玩家与状态
-• 事件（/events）：查看游戏事件转发开关
-• /事件 <加入|聊天|死亡|进度> <开|关>：开关游戏事件（仅管理员）
-• 帮助（/help）：查看本帮助
-
-中文查询可直接发送。英文命令、提问和管理操作请加 /。"""
+"""
+    + HELP
+)
 
 
 class Commands:
@@ -83,6 +73,8 @@ class Commands:
             r"(?:工单|报修|维修单)(?:号|编号)?[：:#]?[0-9]+|[0-9]+号(?:维修)?工单",
             text,
         ):
+            if not self.runtime.repairs.allowed(origin):
+                return self.runtime.repairs.unavailable(origin)
             return "请用 /维修 加上工单号查询实时进度，例如 /维修 42。"
         if re.fullmatch(
             r"(?:mc|我的世界|游戏)?(?:服务器)?(?:现在|目前)?(?:有谁在线|有几个人在线|有哪些玩家在线|在线玩家|谁在线)",
@@ -104,12 +96,68 @@ class Commands:
             if r.get("session") == origin and r.get("enabled", True)
         ]
 
-    def help_text(self, origin):
-        text = MINECRAFT_HELP if self.minecraft_rules(origin) else HELP
-        repairs = getattr(self.runtime, "repairs", None)
-        if repairs and repairs.allowed(origin):
-            text += "\n• /维修 绑定：登录本人账号后查询队列或工单状态"
-        return text
+    def help_text(self, origin, *, full=False):
+        minecraft = bool(self.minecraft_rules(origin))
+        menu = ["【Minecraft 群助手】" if minecraft else "【NBTCA 群助手】"]
+        guide = []
+
+        def section(title, actions, instructions):
+            if actions:
+                lines = [f"{label}　{cmd}" for label, cmd in actions]
+                menu.append("\n".join([title, *lines]))
+            if instructions:
+                guide.append(f"【{title}】\n{instructions}")
+
+        if minecraft:
+            section("游戏", [("在线玩家", "/查询"), ("转发设置", "/事件")], "")
+        else:
+            if self.config.get("ai_enabled", True):
+                section(
+                    "问答",
+                    [
+                        ("自由提问", "/问 "),
+                        ("怎么加入", "/问 怎么加入计协？"),
+                        ("宁波天气", "/问 今天宁波的天气怎么样？"),
+                    ],
+                    "/问 怎么加入计协？\n把问题换成你想问的内容。也可以用 /ai。引用机器人的文字回复，再发 /问 就能继续追问。",
+                )
+            if self.config.get("calendar_enabled", True):
+                section(
+                    "活动",
+                    [
+                        ("未来一周", "/日程"),
+                        ("下次活动", "/最近日程"),
+                        ("日程详情", "/日程详情 1"),
+                    ],
+                    "/日程 2 查看未来两周，/日程 -1 查看过去一周。\n/最近日程 查看下次活动。\n/日程详情 1 查看第一项。数字可换成列表里的序号。\n英文命令为 /schedule、/next 和 /detail。",
+                )
+            if self.runtime.summary.consent(origin, self.runtime.allowed)():
+                section(
+                    "群聊",
+                    [
+                        ("今天总结", "/总结 今天"),
+                        ("昨天总结", "/总结 昨天"),
+                        ("前天总结", "/总结 前天"),
+                    ],
+                    "/总结 今天 只整理本群今天已记录的消息。可换成昨天或前天。/总结 和 /summary 默认查昨天。",
+                )
+        if self.runtime.repairs.tickets_allowed(origin):
+            repairs = [("查看工单", "/工单")]
+            usage = "/工单（/tickets）查看进行中的维修工单。"
+            if self.runtime.repairs.allowed(origin):
+                repairs.append(("个人查询", "/维修"))
+                usage += "\n/维修 绑定 登录本人的 NBTCA 账号。确认后用 /维修 队列 或 /维修 42 查询，发 /维修 解绑 退出。"
+            section("维修", repairs, usage)
+        news = [("AI 早报", "/早报")] if not minecraft and self.runtime.news else []
+        section(
+            "资讯",
+            news + [("Codex 额度", "/codex")],
+            "/早报 查看最近一期橘鸦 AI 早报。" if news else "",
+        )
+        section("更多", [("全部用法", "/帮助 全部"), ("运行状态", "/状态")], "")
+        if full:
+            return "\n\n".join([*guide, MINECRAFT_HELP if minecraft else HELP])
+        return "\n\n".join(menu)
 
     async def dispatch(
         self,
@@ -136,7 +184,9 @@ class Commands:
                 return "AI 资讯未启用"
             return await news.command(argument, reply_image)
         if command == "help":
-            return "用法：/帮助" if argument else self.help_text(origin)
+            if argument not in ("", "全部"):
+                return "用法：/帮助 查看常用操作，/帮助 全部 查看命令示例。"
+            return self.help_text(origin, full=bool(argument))
         if command == "status":
             if argument:
                 return "用法：/状态"
