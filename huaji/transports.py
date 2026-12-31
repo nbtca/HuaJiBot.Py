@@ -53,7 +53,7 @@ class MinecraftPacket(dict):
         self.delivery_id = uuid.uuid4().hex
 
 
-def minecraft_message(value):
+def minecraft_message(value, bridge_name=None):
     kind, data = value.get("type"), value.get("data", {})
     if kind not in EVENT_TYPES:
         return None
@@ -64,6 +64,8 @@ def minecraft_message(value):
     ):
         raise ValueError("Missing Minecraft player name")
     source = (value.get("source") or {}).get("display_name", "Unknown")
+    if bridge_name and source == "Server":
+        source = bridge_name
     name = data.get("player_name", "?")
     if kind == "player_chat":
         return f"[{source}] <{name}> {data.get('message', '')}"

@@ -173,6 +173,28 @@ def runtime(path, receipt=None, recall=None):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("bridge", "source", "label"),
+    [
+        ("生电服", "Server", "生电服"),
+        ("生电服", "GTO", "GTO"),
+        ("", "Server", "Server"),
+    ],
+)
+async def test_chat_server_label(tmp_path, bridge, source, label):
+    bot = runtime(tmp_path)
+    try:
+        value = event("player_chat", source)
+        value["data"]["message"] = "hello"
+        await bot.minecraft_event(dict(CLIENT, name=bridge), value)
+        await bot.delivery_once()
+        assert bot.send.await_args.args[1] == f"[{label}] <Player> hello"
+        assert value["source"]["display_name"] == source
+    finally:
+        await bot.close()
+
+
+@pytest.mark.asyncio
 async def test_join_receipt_survives_restart_and_quit_recalls_only_join(tmp_path):
     bot = runtime(tmp_path)
     await bot.minecraft_event(CLIENT, event("player_join"))
