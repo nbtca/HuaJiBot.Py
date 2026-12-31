@@ -149,3 +149,92 @@ async def test_formatted_headings_cannot_bypass_source_checks(store):
     assert report.endswith(
         "【今日要点】\n• 钥匙由甲携带。\n【待办】\n• 甲：我来带钥匙。"
     )
+
+
+@pytest.mark.asyncio
+async def test_discussion_survives_a_task_section_between_topics(store):
+    store.record(GROUP, "1", NOW.timestamp(), "青", "我来带焊台。")
+    store.record(GROUP, "2", NOW.timestamp() + 1, "禾", "新成员能旁听义修吗？")
+    store.record(
+        GROUP,
+        "3",
+        NOW.timestamp() + 2,
+        "林",
+        "第一次换好微动了，多谢指导！" + "好开心" * 26,
+    )
+    model = AsyncMock(
+        side_effect=[
+            "青：我来带焊台。新成员询问能否旁听义修。",
+            "有人第一次换好微动，感谢同伴指导。",
+            "【社务动态】\n• 义修现场会带焊台。\n"
+            "【待办】\n• 青：我来带焊台。\n• 禾：我来教新人。\n"
+            "【参与机会】\n• 新成员询问能否旁听义修。\n"
+            "【社区交流】\n• 有人第一次换好微动，感谢同伴指导。",
+        ]
+    )
+    summary = Summaries(store, {"min_messages": 1, "max_prompt_chars": 256}, model)
+    report = await summary.generate(GROUP, DAY)
+    assert report.endswith(
+        "【社务动态】\n• 义修现场会带焊台。\n"
+        "【参与机会】\n• 新成员询问能否旁听义修。\n"
+        "【社区交流】\n• 有人第一次换好微动，感谢同伴指导。\n"
+        "【待办】\n• 青：我来带焊台。"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reply", ["我来不了。", "如果有空我来登记。", "我会焊接。"])
+async def test_interest_or_availability_does_not_fill_a_vacancy(store, reply):
+    store.record(GROUP, "1", NOW.timestamp(), "禾", "周日义修还缺一人登记。")
+    store.record(GROUP, "2", NOW.timestamp() + 1, "林", reply)
+    model = AsyncMock(
+        return_value=f"【参与机会】\n• 周日义修还缺一人登记。\n【待办】\n• 林：{reply}"
+    )
+    report = await Summaries(store, {"min_messages": 1}, model).generate(GROUP, DAY)
+    assert report.endswith("【参与机会】\n• 周日义修还缺一人登记。")
+
+
+@pytest.mark.asyncio
+async def test_a_community_story_can_stand_alone_without_club_business(store):
+    store.record(GROUP, "1", NOW.timestamp(), "禾", "第一次修好鼠标了，感谢指导！")
+    model = AsyncMock(
+        return_value="【社务动态】\n【参与机会】\n【社区交流】\n• 有成员第一次修好了鼠标。\n【待办】"
+    )
+    report = await Summaries(store, {"min_messages": 1}, model).generate(GROUP, DAY)
+    assert (
+        report == f"📊 每日聊天总结 ({DAY})\n【社区交流】\n• 有成员第一次修好了鼠标。"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "promise",
+    [
+        "我会负责周日现场登记。",
+        "我负责周日登记，尽可能提前到。",
+        "我来整理【参与机会】清单。",
+    ],
+)
+async def test_a_verified_task_can_stand_alone(store, promise):
+    store.record(GROUP, "1", NOW.timestamp(), "林", promise)
+    model = AsyncMock(return_value=f"【待办】\n• 林：{promise}")
+    report = await Summaries(store, {"min_messages": 1}, model).generate(GROUP, DAY)
+    assert report.endswith(f"【待办】\n• 林：{promise}")
+
+
+@pytest.mark.asyncio
+async def test_an_inline_heading_cannot_move_an_invented_task_into_the_digest(store):
+    store.record(GROUP, "1", NOW.timestamp(), "甲", "手册里写了借用流程。")
+    model = AsyncMock(
+        return_value="【社务动态】\n• 手册已写明借用流程。\n【待办】\n• 乙：我来改【参与机会】清单。"
+    )
+    report = await Summaries(store, {"min_messages": 1}, model).generate(GROUP, DAY)
+    assert report.endswith("【社务动态】\n• 手册已写明借用流程。")
+
+
+@pytest.mark.asyncio
+async def test_a_task_on_the_heading_line_still_needs_evidence(store):
+    store.record(GROUP, "1", NOW.timestamp(), "青", "还有谁能来？")
+    model = AsyncMock(return_value="【参与机会】\n• 还需要人手。\n【待办】• 青：我来。")
+    report = await Summaries(store, {"min_messages": 1}, model).generate(GROUP, DAY)
+    assert report.endswith("【参与机会】\n• 还需要人手。")
