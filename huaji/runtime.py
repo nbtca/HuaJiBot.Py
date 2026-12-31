@@ -22,6 +22,8 @@ from .business import (
     ticket_digest,
     timestamp,
 )
+from .document_source import DocumentSource
+from .documents import Documents
 from .github_bridge import GitHubPresentation, build_post, should_broadcast
 from .health import Health
 from .news import News
@@ -78,11 +80,15 @@ class Runtime:
         self.store = State(data_path / "huaji.db")
         self.outbox = Outbox(self.store, self.allowed, self._deliver, log)
         self.minecraft = minecraft.MinecraftEvents(self.store, self.outbox)
+        self.documents = Documents(
+            DocumentSource(services.http if services else None, log)
+        )
         self.summary = Summaries(
-            self.store, lambda: self.config.get("summary", {}), llm
+            self.store, lambda: self.config.get("summary", {}), llm, self.documents
         )
         self.calendar = CalendarReminders(config, services, self.enqueue, log)
         jobs = [
+            self._documents_tick,
             self.calendar.tick,
             self.repair_tick,
             self._history_tick,
@@ -481,6 +487,15 @@ class Runtime:
 
     async def tick(self, now):
         await self.scheduler.tick(now)
+
+    async def _documents_tick(self, now):
+        cfg = self.config
+        if cfg.get("allowed_sessions") and (
+            cfg.get("ai_enabled", True)
+            or cfg.get("ai_auto_reply_enabled")
+            or cfg.get("summary", {}).get("enabled")
+        ):
+            await self.documents.source.load(revalidate=True)
 
     async def _history_tick(self, now):
         # A summary can await several models before it reads the next group's

@@ -2,6 +2,7 @@ import asyncio
 import re
 from datetime import datetime, timedelta
 
+from .documents import GLOSSARY
 from .routing import parse_command
 from .services import TZ
 
@@ -182,8 +183,9 @@ def _include_questions(parts, draft):
 
 
 class Summaries:
-    def __init__(self, store, config, llm):
+    def __init__(self, store, config, llm, documents=None):
         self.store, self.llm = store, llm
+        self.documents = documents
         self._config = config if callable(config) else lambda: config
         self.busy = set()
 
@@ -223,8 +225,12 @@ class Summaries:
             raise SummaryError("AI 返回了空总结")
         return answer
 
-    async def _finish(self, origin, text, promises, authorized):
-        answer = await self.ask(origin, BRIEF, text, authorized)
+    async def _finish(self, origin, text, promises, authorized, limit):
+        background = ""
+        if self.documents and (authorized is None or authorized()):
+            background = await self.documents.background(text, limit - len(text))
+        instructions = BRIEF + GLOSSARY if background else BRIEF
+        answer = await self.ask(origin, instructions, text + background, authorized)
         if answer.strip().removesuffix("。") == _QUIET.removesuffix("。"):
             answer = await self.ask(origin, _REVIEW, text, authorized)
         return _brief(answer, promises)
@@ -256,9 +262,10 @@ class Summaries:
 
     async def pipeline(self, origin, rows, day, authorized):
         promises = {}
+        limit = self.config.get("max_prompt_chars", 20000)
         parts = chunks(
             _messages(rows, promises),
-            self.config.get("max_prompt_chars", 20000),
+            limit,
             day,
             max_chunks=self.config.get("max_chunks", 30),
             min_messages=self.config.get("min_messages", 10),
@@ -266,13 +273,15 @@ class Summaries:
         if not parts:
             return None
         if len(parts) == 1:
-            return await self._finish(origin, parts[0], promises, authorized)
+            return await self._finish(origin, parts[0], promises, authorized, limit)
         answers = [await self.ask(origin, PART, part, authorized) for part in parts]
         for _ in range(MAX_MERGE_ROUNDS):
             batches = merge_batches(answers, day)
             if len(batches) == 1:
                 text = _include_questions(parts, batches[0])
-                return await self._finish(origin, text, promises, authorized)
+                return await self._finish(
+                    origin, text, promises, authorized, MERGE_PROMPT_CHARS
+                )
             answers = [
                 await self.ask(origin, MERGE, batch, authorized) for batch in batches
             ]

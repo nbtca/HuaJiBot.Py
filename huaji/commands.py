@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from . import REVISION, VERSION
 from .business import PORTAL_URL
 from .codex_reset import latest_reset
+from .documents import answer_question
 from .routing import EVENTS, SUMMARY_DAYS, parse_detail, parse_weeks
 from .services import TZ, daily_schedule, detail_text, next_text, schedule_text
 from .summaries import SummaryError
@@ -205,12 +206,16 @@ class Commands:
                 return result if self.runtime.allowed(origin) else None
             if quote == "":
                 return "无法确认引用的是机器人回复，或引用内容无法读取。请用 /问 重新写出完整问题。"
-            answer = await self.generate(
+            answer = await answer_question(
+                self.runtime,
+                self.generate,
                 origin,
                 argument,
                 self.config.get("ai_system_prompt", "请用简洁中文回答。"),
                 **({"quote": quote} if quote else {}),
             )
+            if not self.runtime.allowed(origin):
+                return None
             return answer or "模型未返回文本。"
         return self.help_text(origin)
 

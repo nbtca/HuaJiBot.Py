@@ -16,6 +16,7 @@ from .huaji import REVISION, VERSION
 from .huaji.ai_port import guarded_reply
 from .huaji.commands import Commands
 from .huaji.configuration import normalize
+from .huaji.documents import answer_question
 from .huaji.push_rules import PushRulesPanel, RulesConflict
 from .huaji.qq_delivery import QQGroupDelivery
 from .huaji.routing import Gate, is_slash_command, parse_command, parse_weeks
@@ -301,7 +302,9 @@ class HuajiPlugin(Star):
         if self.ai_gate.enter(origin, sender, message_id, 10) is not True:
             return
         try:
-            generate = partial(self._generate, origin, isolated=True)
+            generate = partial(
+                answer_question, runtime, self._generate, origin, isolated=True
+            )
             answer = await guarded_reply(text, generate, enabled=True)
             if answer and self._auto_reply_allowed(runtime, origin):
                 await event.send(event.plain_result(answer))

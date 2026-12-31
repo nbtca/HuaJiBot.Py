@@ -48,7 +48,8 @@ async def guarded_reply(
     """Fail closed on disabled, suspicious, invalid or failed requests.
 
     The caller must supply a stateless, single-turn generator without tools,
-    external context or secrets. The return value is not authorization to send.
+    conversation history or secrets. It may use public NBTCA references.
+    The return value is not authorization to send.
     """
     if not enabled or not acceptable_text(text, 2000):
         return None

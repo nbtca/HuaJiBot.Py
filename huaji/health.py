@@ -133,7 +133,7 @@ class Health:
             problems.append("qq_silent")
         if self.last_command_error and now - self.last_command_error < 300:
             problems.append("command_failed")
-        upstreams = {}
+        upstreams = {"documents": bot.documents.source.report()}
         for name, client in [
             ("github", bot.github_client),
             ("nsq", bot.nsq_consumer),
