@@ -169,9 +169,9 @@ class State:
                 )
                 # Match the full origin literally, including any glob characters.
                 self.db.execute(
-                    """DELETE FROM kv WHERE key GLOB 'summary:????-??-??:*:retry'
-                       AND substr(key, length('summary:YYYY-MM-DD:')+1)=?""",
-                    (origin + ":retry",),
+                    """DELETE FROM kv WHERE key GLOB 'summary:????-??-??:*'
+                       AND substr(key, length('summary:YYYY-MM-DD:')+1) IN (?,?)""",
+                    (origin + ":retry", origin + ":planned"),
                 )
             yield
 

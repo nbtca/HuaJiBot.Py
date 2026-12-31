@@ -239,7 +239,7 @@ class Summaries:
             return cfg.get("sessions", [])
         return []
 
-    def jobs(self, now, outbox):
+    def _latest_start(self, now):
         cfg = self.config
         start = now.replace(
             hour=cfg.get("hour", 0),
@@ -247,15 +247,22 @@ class Summaries:
             second=0,
             microsecond=0,
         )
-        if start > now:
-            start -= timedelta(days=1)
+        return start - timedelta(days=1) if start > now else start
+
+    def jobs(self, now, outbox):
+        """Yield outstanding jobs for the current schedule, including interrupted runs."""
+        start = self._latest_start(now)
         day = start.date() - timedelta(days=1)
         for origin in self._summary_sessions():
             if not outbox.allowed(origin):
                 continue
             key = f"summary:{day}:{origin}"
             retry = self.store.get(key + ":retry")
-            if retry is None and (now.date(), now.hour) != (start.date(), start.hour):
+            if (
+                retry is None
+                and (now.date(), now.hour) != (start.date(), start.hour)
+                and self.store.get(key + ":planned") != start.timestamp()
+            ):
                 continue
             if self.store.get(key + ":done") or self.store.get("accepted:" + key):
                 continue
@@ -271,6 +278,13 @@ class Summaries:
     async def tick(self, now, outbox, log):
         cfg = self.config
         limit = cfg.get("max_retries", 3)
+        # Remember only the next authorized run so downtime cannot trigger older reports.
+        upcoming = self._latest_start(now) + timedelta(days=1)
+        day = upcoming.date() - timedelta(days=1)
+        for origin in self._summary_sessions():
+            plan = f"summary:{day}:{origin}:planned"
+            if outbox.allowed(origin) and self.store.get(plan) != upcoming.timestamp():
+                self.store.set(plan, upcoming.timestamp())
         for start, day, origin, key, retry in self.jobs(now, outbox):
             if retry is not None and (not retry or now.timestamp() < retry):
                 continue
