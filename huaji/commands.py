@@ -4,6 +4,7 @@ import re
 from datetime import datetime, timedelta
 
 from . import REVISION, VERSION
+from .ai_port import request_notice, response_notice
 from .business import PORTAL_URL
 from .codex_reset import latest_reset
 from .documents import answer_question
@@ -266,11 +267,15 @@ class Commands:
                 return "用法：/问 问题"
             if len(argument) > 2000:
                 return "问题请限制在 2000 字以内。"
+            if notice := request_notice(argument):
+                return notice
             result = await self._lookup(origin, argument)
             if result is not None:
                 return result if self.runtime.allowed(origin) else None
             if quote == "":
                 return "无法确认引用的是机器人回复，或引用内容无法读取。请用 /问 重新写出完整问题。"
+            if quote and (notice := response_notice(quote) or request_notice(quote)):
+                return notice
             answer = await answer_question(
                 self.runtime,
                 self.generate,
@@ -281,7 +286,9 @@ class Commands:
             )
             if not self.runtime.allowed(origin):
                 return None
-            return answer or "模型未返回文本。"
+            if not answer:
+                return "模型未返回文本。"
+            return response_notice(answer) or answer
         return self.help_text(origin)
 
     def events(self, argument, origin, sender):

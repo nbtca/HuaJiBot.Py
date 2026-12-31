@@ -18,6 +18,7 @@ FILES = [
     "huaji/saturday.py",
     "huaji/document_source.py",
     "huaji/documents.py",
+    "huaji/public_roles.py",
     "huaji/codex_reset.py",
     "huaji/minecraft.py",
     "huaji/outbox.py",

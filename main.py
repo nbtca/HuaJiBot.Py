@@ -13,7 +13,12 @@ from astrbot.api.message_components import At, Plain
 from astrbot.api.star import Context, Star, StarTools
 
 from .huaji import REVISION, VERSION
-from .huaji.ai_port import guarded_reply
+from .huaji.ai_port import (
+    CONVERSATION_POLICY,
+    guarded_reply,
+    person_query,
+    request_notice,
+)
 from .huaji.commands import Commands
 from .huaji.configuration import normalize
 from .huaji.documents import answer_question
@@ -182,6 +187,11 @@ class HuajiPlugin(Star):
             raise
         return response.completion_text or ""
 
+    async def _answer(self, origin, text, prompt, **options):
+        return await self._generate(
+            origin, text, prompt + "\n" + CONVERSATION_POLICY, **options
+        )
+
     async def initialize(self):
         async with self._lifecycle:
             if self.runtime is None:
@@ -233,7 +243,7 @@ class HuajiPlugin(Star):
             await self.services.close()
             raise
         self.runtime = runtime
-        self.commands = Commands(runtime, self._generate)
+        self.commands = Commands(runtime, self._answer)
         logger.info("滑稽插件 v%s 已启动，构建 %s。", VERSION, REVISION)
 
     @filter.custom_filter(UnknownQQSlashCommand, priority=300)
@@ -280,8 +290,16 @@ class HuajiPlugin(Star):
         if _has_host_command(event):
             return
         slash = _slash_text(event)
-        if slash and not parse_command(slash):
-            return
+        if slash:
+            parsed = parse_command(slash)
+            if not parsed:
+                return
+            if parsed[0] == "ai" and (
+                len(parsed[1]) > 2000
+                or request_notice(parsed[1])
+                or person_query(parsed[1])
+            ):
+                return
         if contains_repair(slash or event.message_str) or any(
             getattr(part, "type", None) == "Reply"
             and contains_repair(getattr(part, "message_str", "") or "")

@@ -5,6 +5,9 @@ import posixpath
 import re
 from dataclasses import dataclass
 
+from .ai_port import person_query
+from .public_roles import public_roles
+
 SITE = "https://docs.nbtca.space/"
 _ACRONYMS = (
     "nbtca",
@@ -350,13 +353,37 @@ class Documents:
     def title_for(self, url):
         return next((page.title for page in self._pages if page.url == url), "")
 
-    async def lookup(self, query, *, summary=False):
+    async def _load(self):
         async with self._lock:
             files = await self.source.load()
             if self._files is not files:
                 self._pages = await asyncio.to_thread(list, _pages(files))
                 self._files = files
+            return files
+
+    async def lookup(self, query, *, summary=False):
+        await self._load()
         return await asyncio.to_thread(_rank, self._pages, query, summary)
+
+    def with_references(self, body, links):
+        label = (
+            "参考资料（更新失败，沿用上次的版本）" if self.source.stale else "参考资料"
+        )
+        return "\n".join([body, label, *dict.fromkeys(links)])
+
+    async def public_record(self, name):
+        files = await self._load()
+        if not files:
+            return "暂时连不上协会文档站，稍后再查这位同学的公开记录吧。"
+        records = await asyncio.to_thread(public_roles, files, name)
+        if not records:
+            if self.source.stale:
+                return "文档更新失败。上次的版本里没有查到对应的公开任职或主讲记录。"
+            return "我没查到这个名字对应的公开任职或主讲记录。可以补充活动名称或年份。"
+        return self.with_references(
+            "\n".join(fact for fact, _ in records),
+            (SITE + path.removesuffix(".md") for _, path in records),
+        )
 
     async def background(self, text, space):
         lines = (
@@ -379,6 +406,9 @@ class Documents:
 
 
 async def answer_question(runtime, generate, origin, text, prompt, **options):
+    if name := person_query(text):
+        answer = await runtime.documents.public_record(name)
+        return answer if runtime.allowed(origin) else None
     query = _normalize(text)
     if not _TOPIC.search(query):
         query += "\n" + _normalize(options.get("quote") or "")
@@ -413,6 +443,5 @@ async def answer_question(runtime, generate, origin, text, prompt, **options):
         )
     if not answer and not reminder:
         return None
-    label = "参考资料（更新失败，沿用上次的版本）" if docs.source.stale else "参考资料"
     body = "\n".join(filter(None, (answer.strip(), reminder)))
-    return "\n".join([body, label, *(page.url for page in pages)])
+    return docs.with_references(body, (page.url for page in pages))
