@@ -1,6 +1,6 @@
 import time
-from collections import deque
-from datetime import datetime
+from collections import Counter, deque
+from datetime import datetime, timedelta
 
 from aiohttp import web
 
@@ -86,6 +86,43 @@ class Health:
             headers={"Cache-Control": "no-store"},
         )
 
+    def _summaries(self, now):
+        bot = self.runtime
+        cfg = bot.summary.config
+        sessions = set(cfg.get("sessions", ())) if cfg.get("enabled") else set()
+        if not sessions:
+            return {}
+        current = {key for _, _, _, key, _ in bot.summary.jobs(now, bot.outbox)}
+        result = {}
+        for days in range(1, 8):
+            day = now.date() - timedelta(days=days)
+            prefix = f"summary:{day}:"
+            jobs = bot.store.namespace(prefix)
+            counts = Counter()
+            for origin in sessions:
+                if not bot.allowed(origin) or origin + ":attempts" not in jobs:
+                    continue
+                key = prefix + origin
+                state = bot.store.delivery_status(key)
+                if state:
+                    counts[state] += 1
+                elif jobs.get(origin + ":done"):
+                    accepted = bot.store.get("accepted:" + key)
+                    counts["expired" if accepted else "skipped"] += 1
+                elif key in current and origin in bot.summary.busy:
+                    counts["generating"] += 1
+                elif key in current and jobs.get(origin + ":retry"):
+                    counts["retrying"] += 1
+                elif jobs.get(origin + ":retry") == 0 or jobs.get(
+                    origin + ":attempts"
+                ) == cfg.get("max_retries", 3):
+                    counts["generation_failed"] += 1
+                else:
+                    counts["unfinished"] += 1
+            if counts:
+                result[str(day)] = dict(counts)
+        return result
+
     def report(self, now):
         bot = self.runtime
         report = self._base(now)
@@ -127,10 +164,12 @@ class Health:
             problems.append("queue_overdue")
         if failed:
             problems.append("delivery_failed")
-        if bot.summary_failures(datetime.fromtimestamp(now, TZ)):
+        local_time = datetime.fromtimestamp(now, TZ)
+        if bot.summary_failures(local_time):
             problems.append("summary_failed")
         return {
             **report,
+            "summaries": self._summaries(local_time),
             "upstreams": upstreams,
             "deferred_github": deferred,
             "last_inbound": self.last_inbound,

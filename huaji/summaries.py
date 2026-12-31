@@ -163,7 +163,7 @@ class Summaries:
             return cfg.get("sessions", [])
         return []
 
-    def _summary_jobs(self, now, outbox):
+    def jobs(self, now, outbox):
         cfg = self.config
         start = now.replace(
             hour=cfg.get("hour", 0),
@@ -189,13 +189,13 @@ class Summaries:
         """Count unresolved generation failures before the next scheduled run."""
         return sum(
             retry is not None and origin not in self.busy
-            for _, _, origin, _, retry in self._summary_jobs(now, outbox)
+            for _, _, origin, _, retry in self.jobs(now, outbox)
         )
 
     async def tick(self, now, outbox, log):
         cfg = self.config
         limit = cfg.get("max_retries", 3)
-        for start, day, origin, key, retry in self._summary_jobs(now, outbox):
+        for start, day, origin, key, retry in self.jobs(now, outbox):
             if retry is not None and (not retry or now.timestamp() < retry):
                 continue
             authorized = self.consent(origin, outbox.allowed, scheduled=True)

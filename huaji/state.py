@@ -268,6 +268,19 @@ class State:
             (now - 300, now - 86400),
         ).fetchone()
 
+    def delivery_status(self, key):
+        """Return a batch status, or None if no delivery record remains."""
+        states = {
+            row[0]
+            for row in self.db.execute(
+                "SELECT status FROM queue WHERE id=? OR batch_id=?", (key + ":0", key)
+            )
+        }
+        for status in ("failed", "cancelled", "pending", "sent"):
+            if status in states:
+                return "delivery_failed" if status == "failed" else status
+        return None
+
     def counts(self):
         return dict(
             self.db.execute("SELECT status,count(*) FROM queue GROUP BY status")

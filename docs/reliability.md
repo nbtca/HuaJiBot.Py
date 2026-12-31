@@ -32,7 +32,15 @@ docker compose exec -T astrbot python -c 'import urllib.request as u; print(u.ur
 | `queue_overdue`、`delivery_failed` | 有通知超过应发时间 5 分钟或最近一天有通知耗尽发送次数。先查回执，避免重复发送。 |
 | `summary_failed` | 本轮日报生成失败且尚未恢复。检查模型连接和剩余次数。下次定时任务开始后不再报告旧任务。 |
 
-该探针不发测试消息，不能确认群成员已读，也无法捕捉两次采样之间的所有短暂断线。Docker 健康状态和日志供本机监控使用，外部告警需另接通知渠道。
+`/healthz` 的 `summaries` 按北京时间的聊天日期汇总最近 7 天已尝试的定时总结。只统计当前仍有记录授权的群，不含群号和正文。没有记录的日期不显示。
+
+| 状态 | 含义 |
+|---|---|
+| `generating`、`retrying`、`generation_failed` | 正在生成、等待重试、已用完生成次数 |
+| `pending`、`sent`、`delivery_failed`、`cancelled` | 等待投递、所有分段均已投递、投递失败、已取消 |
+| `skipped`、`expired`、`unfinished` | 消息不足、已入队但投递记录过期、中断后没有可继续的重试 |
+
+历史记录不影响 HTTP 状态码。探针不会发测试消息，无法确认群成员是否已读，也无法捕捉两次采样之间的所有短暂断线。Docker 健康状态和日志供本机监控使用，外部告警需另接通知渠道。
 
 ## 数据保留
 
