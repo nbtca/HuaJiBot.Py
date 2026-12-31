@@ -71,10 +71,24 @@ async def test_tool_requests_cannot_bypass_question_permissions(ask):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "question",
-    ["如何设计一个工单系统？", "帮我写个活动通知", "如何安排日程？", "直角是多少度？"],
-)
+@pytest.mark.parametrize("question", ["帮我写个活动通知", "如何安排日程？"])
 async def test_explanations_remain_questions(ask, question):
     assert await ask.dispatch("ai", question, GROUP, "a") == "模型回答"
     ask.runtime.ticket_reply.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("question", ["如何设计一个工单系统？", "直角是多少度？"])
+async def test_general_questions_get_local_community_guidance(ask, question):
+    assert "NBTCA" in await ask.dispatch("ai", question, GROUP, "a")
+    ask.runtime.ticket_reply.assert_not_awaited()
+    ask.generate.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_weather_lookup_never_falls_back_to_the_model(ask):
+    ask.services.fetch = AsyncMock(side_effect=TimeoutError)
+    reply = await ask.dispatch("ai", "今天宁波的天气怎么样？", GROUP, "a")
+    assert "宁波" in reply and "稍后" in reply
+    ask.services.fetch.assert_awaited_once()
+    ask.generate.assert_not_awaited()

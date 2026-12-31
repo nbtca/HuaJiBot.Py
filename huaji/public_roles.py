@@ -1,6 +1,25 @@
 """Look up public service records without identifying chat participants."""
 
 import re
+import unicodedata
+
+_ORGANIZATION = "about/organization.md"
+_MISSING = {"待补", "待定", "空缺", "待核实", "未知", "暂无", "暂缺", "未定"}
+_ROLE = r"副?会长|(?:开发|维修|宣传|组织)(?:部部长|部长|队长|[部队]?的?负责人)"
+_NUMBER = (
+    r"(?:\d{1,3}|[一二三四五六七八九]?十[一二三四五六七八九]?|[一二三四五六七八九])"
+)
+_ORDINAL = rf"第?{_NUMBER}(?:[–至-]{_NUMBER})?届后?"
+_TERM = rf"{_ORDINAL}|现任|本届|这(?:一)?届|当前|现在|上任|上(?:一)?届|历届|\d{{4}}年|\d{{2,4}}级"
+_NAME = r"[\u3400-\u9fff]{2,4}?"
+
+
+def _is_name(value):
+    return bool(re.fullmatch(_NAME, value)) and value not in _MISSING
+
+
+def _visible(text):
+    return re.sub(r"<!--.*?-->|```.*?```", "", text, flags=re.S)
 
 
 def _section(text: str, heading: str) -> str:
@@ -8,7 +27,7 @@ def _section(text: str, heading: str) -> str:
     return match[1] if match else ""
 
 
-def _leadership(text: str, name: str):
+def _offices(text):
     section = _section(text, "历届领导")
     table = re.match(
         r'\s*(?:<div class="nb-people-table">\s*)?(\| *届 *\|.*(?:\n\|.*)+)', section
@@ -26,12 +45,152 @@ def _leadership(text: str, name: str):
         ):
             continue
         for role, people in zip(header, row, strict=True):
-            if name not in re.split(r"\s*、\s*", people):
-                continue
-            if role in {"会长", "副会长"} and not term.endswith("后"):
-                yield f"据《组织与沿革》，{name}是计协 {term}{role}。"
-            elif role in {"会长", "副会长", "开发", "维修", "宣传", "组织"}:
-                yield f"《组织与沿革》中，{name}列在“{term}”的“{role}”栏。"
+            if role in {"会长", "副会长", "开发", "维修", "宣传", "组织"}:
+                yield term, role, re.split(r"\s*、\s*", people)
+
+
+def _record(term, role, name):
+    if role in {"会长", "副会长"} and not term.endswith("后"):
+        return f"据《组织与沿革》，{name}是计协 {term}{role}。"
+    return f"《组织与沿革》中，{name}列在“{term}”的“{role}”栏。"
+
+
+def _office_query(text):
+    question = re.sub(
+        r"[\s\u200b-\u200f\ufeff]", "", unicodedata.normalize("NFKC", text)
+    )
+    question = re.sub(r"^(?:请问(?:一下)?|请教一下|你知道|有人知道),?", "", question)
+    question = re.sub(r"(?:计算机协会|计协|协会|NBTCA)的?", "", question, flags=re.I)
+    question = question.rstrip("?。!啊呢呀")
+    if re.fullmatch(r"(?:现在|当前|本届|这(?:一)?届)?[是到]?第几届了?", question):
+        return "本届", None, None
+    if match := re.fullmatch(
+        rf"(?:谁是)?({_TERM})?的?(?:是谁担任的?)?({_ROLE})"
+        rf"(?:都?(?:是?谁|有谁|有哪些)|是哪位|是(?:第几|哪一?)届|叫什么(?:名字)?|是(?:不是)?({_NAME})吗)?",
+        question,
+    ):
+        return match[1] or "本届", match[2], match[3]
+    if match := re.fullmatch(
+        rf"({_NAME})(?:同学)?(?:是|当过|担任过)(?:第几|哪一?|哪几)届的?({_ROLE})?",
+        question,
+    ):
+        return None, match[2], match[1]
+    if match := re.fullmatch(
+        rf"({_NAME})(?:同学)?(现在是|是不是|是|当过|担任过)({_TERM})?的?({_ROLE})吗?",
+        question,
+    ):
+        return (
+            match[3] or ("本届" if match[2].endswith("是") else None),
+            match[4],
+            match[1],
+        )
+    return None
+
+
+def is_office_question(text: str) -> bool:
+    """Recognize public office questions without loading the document bundle."""
+    return _office_query(text) is not None
+
+
+def _number(match):
+    digits = match[0].translate(str.maketrans("一二三四五六七八九", "123456789"))
+    if "十" not in digits:
+        return digits
+    tens, ones = digits.split("十")
+    return (tens or "1") + (ones or "0")
+
+
+def _matches_term(label, requested):
+    label = label.replace(" ", "").replace("-", "–")
+    if label == requested:
+        return True
+    span = re.fullmatch(r"(\d+)–(\d+)届", label)
+    return bool(
+        span
+        and re.fullmatch(r"\d+届", requested)
+        and int(span[1]) <= int(requested[:-1]) <= int(span[2])
+    )
+
+
+def _current_term(source):
+    anchors = set(
+        re.findall(
+            r"(?m)^本届[（(]第?(\d{1,3})届[,，](\d{4})年?[）)]",
+            re.sub(r"[ \t]+", "", _section(source, "本届组织")),
+        )
+    )
+    return anchors.pop() if len(anchors) == 1 else None
+
+
+def _office_holders(prefix, label, role, people, name):
+    field = f"{label}的“{role}”栏"
+    if not all(_is_name(person) for person in people):
+        if people == ["待补"]:
+            return f"{prefix}{field}标着“待补”，暂时无法确认人选。"
+        if any(re.fullmatch(r"[\w.-]+", value, re.ASCII) for value in people):
+            return f"{prefix}{field}列的是账号，无法据此确认姓名。"
+        return f"{prefix}{field}没有明确的姓名记录。"
+    if name and name not in people:
+        return f"{prefix}{field}没有列出这个名字。"
+    names = name or "、".join(people)
+    if role in {"会长", "副会长"} and re.fullmatch(r"\d+ *届", label):
+        if name and len(people) > 1:
+            return f"{prefix}{name}是 {label}{role}之一。"
+        return f"{prefix}{label}{role}是{names}。"
+    return f"{prefix}{field}列的是{names}。"
+
+
+def office_answer(files: list[dict], text: str) -> str | None:
+    """Answer only from the published leadership table and its explicit term label."""
+    query = _office_query(text)
+    if not query:
+        return None
+    term, role, name = query
+    if role and role not in {"会长", "副会长"}:
+        role = role[:2]
+    source = next(
+        (page["content"] for page in files if page["path"] == _ORGANIZATION), ""
+    )
+    source = _visible(source)
+    rows = [
+        (label, key, people)
+        for label, key, people in _offices(source)
+        if not role or role == key
+    ]
+    if not term:
+        entries = [(label, key) for label, key, people in rows if name in people]
+        if not _is_name(name) or not entries:
+            return "我没在《组织与沿革》的历届领导表里查到相符的任职记录。"
+        if len(entries) == 1:
+            return _record(*entries[0], name)
+        fields = "、".join(f"{label}的“{key}”栏" for label, key in entries)
+        return f"《组织与沿革》在 {fields}列出了{name}。仅凭同名无法确认是同一人。"
+    if term == "历届" or term.endswith("级"):
+        return "你想查协会的第几届？届次和入学年级可能不同。"
+    prefix = "据《组织与沿革》，"
+    if not re.fullmatch(_ORDINAL, term):
+        anchor = _current_term(source)
+        if not anchor:
+            return "《组织与沿革》没有明确标出本届，无法确认。请告诉我要查第几届。"
+        current, year = anchor
+        if term.endswith("年") and term != year + "年":
+            return "我没查到这一年对应的协会届次。你想查第几届？"
+        prefix = f"《组织与沿革》把 {current} 届（{year} 年）列为本届。"
+        if not role:
+            return prefix
+        term = f"{int(current) - 1}届" if term.startswith("上") else current + "届"
+    requested = (
+        re.sub(_NUMBER, _number, term.removeprefix("第"))
+        .replace("至", "–")
+        .replace("-", "–")
+    )
+    matches = [
+        (label, people) for label, _, people in rows if _matches_term(label, requested)
+    ]
+    if len(matches) != 1:
+        return "我没在《组织与沿革》里查到明确记录，无法确认这届的人选。"
+    label, people = matches[0]
+    return _office_holders(prefix, label, role, people, name)
 
 
 def _lectures(text: str, name: str):
@@ -51,25 +210,22 @@ def _lectures(text: str, name: str):
 
 def public_roles(files: list[dict], name: str) -> list[tuple[str, str]]:
     """Return at most three attributed facts for a complete name in public records."""
-    if not re.fullmatch(r"[\u3400-\u9fff]{2,4}", name) or name in {
-        "待补",
-        "待定",
-        "空缺",
-        "待核实",
-        "未知",
-        "暂无",
-    }:
+    if not _is_name(name):
         return []
     positions, lectures = [], []
     for page in files:
         path, text = page["path"], page["content"]
-        if path != "about/organization.md" and not path.startswith("concepts/"):
+        if path != _ORGANIZATION and not path.startswith("concepts/"):
             continue
         if name not in text:
             continue
-        text = re.sub(r"<!--.*?-->|```.*?```", "", text, flags=re.S)
-        if path == "about/organization.md":
-            positions.extend((fact, path) for fact in _leadership(text, name))
+        text = _visible(text)
+        if path == _ORGANIZATION:
+            positions.extend(
+                (_record(term, role, name), path)
+                for term, role, people in _offices(text)
+                if name in people
+            )
         else:
             lectures.extend((fact, path) for fact in _lectures(text, name))
     return list(dict.fromkeys(positions + lectures))[:3]

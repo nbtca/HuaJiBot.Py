@@ -217,7 +217,7 @@ async def test_only_external_command_filters_prevent_auto_reply(main, observer):
         handler_full_name="other",
         event_filters=[object()],
     )
-    e = event([At("bot"), Plain("天气")])
+    e = event([At("bot"), Plain("你好")])
     e.get_extra = {"activated_handlers": [own, other]}.get
     other.event_filters.append(RegexFilter())
     await plugin.observe(e)
@@ -225,6 +225,16 @@ async def test_only_external_command_filters_prevent_auto_reply(main, observer):
     other.event_filters.pop()
     await plugin.observe(e)
     plugin.context.llm_generate.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_direct_mention_redirects_unrelated_questions_locally(observer):
+    plugin, event, At, Plain = observer
+    e = event([At("bot"), Plain("直角是多少度？")])
+    await plugin.observe(e)
+    e.send.assert_awaited_once()
+    assert "NBTCA" in e.send.await_args.args[0]
+    plugin.context.llm_generate.assert_not_awaited()
 
 
 @pytest.mark.asyncio

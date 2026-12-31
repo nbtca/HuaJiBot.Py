@@ -304,10 +304,16 @@ async def test_unrelated_table_headers_do_not_become_evidence_for_the_next_meeti
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "question", ["美国的计算机协会成立于哪年？", "N W D 是什么？", "帮我写一段计协简介"]
-)
-async def test_unrelated_topics_and_writing_bypass_club_lookup(bot, question):
+@pytest.mark.parametrize("question", ["美国的计算机协会成立于哪年？", "N W D 是什么？"])
+async def test_similar_names_and_partial_acronyms_get_local_guidance(bot, question):
+    assert "NBTCA" in await bot.dispatch("ai", question, GROUP, "user")
+    bot.runtime.documents.source.load.assert_not_awaited()
+    bot.generate.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_writing_a_club_introduction_bypasses_lookup(bot):
+    question = "帮我写一段计协简介"
     await bot.dispatch("ai", question, GROUP, "user")
     assert bot.generate.await_args.args[1] == question
     bot.runtime.documents.source.load.assert_not_awaited()

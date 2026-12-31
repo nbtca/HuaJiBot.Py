@@ -158,14 +158,13 @@ async def test_source_refresh_cannot_race_a_group_removal(bot):
 
 
 @pytest.mark.asyncio
-async def test_disabled_unauthorized_unverified_and_unrelated_skip_the_source(bot):
+async def test_disabled_unauthorized_and_unverified_requests_stay_local(bot):
     await bot.dispatch("ai", "维修日", "other", "user")
     await bot.dispatch("ai", "维修日", GROUP, "user", quote="")
-    await bot.dispatch("ai", "怎样写 Prompt？", GROUP, "user")
     bot.config["ai_enabled"] = False
     await bot.dispatch("ai", "维修日", GROUP, "user")
     bot.runtime.documents.source.load.assert_not_awaited()
-    bot.generate.assert_awaited_once()
+    bot.generate.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -183,11 +182,17 @@ async def test_public_event_does_not_imply_permission_for_an_unmentioned_activit
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "question", ["美国计算机协会是什么？", "帮我写一份社团公告", "怎么创办一个社团？"]
+    "question", ["美国计算机协会是什么？", "怎样写 Prompt？", "怎么创办一个社团？"]
 )
-async def test_other_organizations_and_writing_requests_keep_the_original_prompt(
-    bot, question
-):
+async def test_unrelated_questions_skip_the_source_and_model(bot, question):
+    assert "NBTCA" in await bot.dispatch("ai", question, GROUP, "user")
+    bot.runtime.documents.source.load.assert_not_awaited()
+    bot.generate.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_club_announcement_keeps_the_original_prompt(bot):
+    question = "帮我写一份社团公告"
     await bot.dispatch("ai", question, GROUP, "user")
     bot.runtime.documents.source.load.assert_not_awaited()
     assert bot.generate.await_args.args[1] == question

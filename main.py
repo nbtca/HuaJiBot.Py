@@ -22,6 +22,7 @@ from .huaji.ai_port import (
 from .huaji.commands import Commands
 from .huaji.configuration import normalize
 from .huaji.documents import answer_question
+from .huaji.public_roles import is_office_question
 from .huaji.push_rules import PushRulesPanel, RulesConflict
 from .huaji.qq_delivery import QQGroupDelivery
 from .huaji.qq_replies import quote_body, safe_text, send_rich
@@ -290,16 +291,9 @@ class HuajiPlugin(Star):
         if _has_host_command(event):
             return
         slash = _slash_text(event)
-        if slash:
-            parsed = parse_command(slash)
-            if not parsed:
-                return
-            if parsed[0] == "ai" and (
-                len(parsed[1]) > 2000
-                or request_notice(parsed[1])
-                or person_query(parsed[1])
-            ):
-                return
+        parsed = parse_command(slash or event.message_str)
+        if slash and not parsed:
+            return
         if contains_repair(slash or event.message_str) or any(
             getattr(part, "type", None) == "Reply"
             and contains_repair(getattr(part, "message_str", "") or "")
@@ -311,37 +305,28 @@ class HuajiPlugin(Star):
             return
         origin = event.unified_msg_origin
         message_id = str(getattr(event.message_obj, "message_id", "") or "")
-        try:
-            await runtime.observe(
-                origin,
-                sender,
-                event.get_sender_name(),
-                slash or event.message_str,
-                message_id,
-                float(getattr(event.message_obj, "timestamp", None) or time.time()),
-            )
-        except Exception as exc:
-            logger.warning(f"滑稽后台消息处理失败：{type(exc).__name__}")
-
-        if (
-            slash
-            or parse_command(event.message_str)
-            or not self._auto_reply_allowed(runtime, origin)
+        text = None
+        if not parsed and self._auto_reply_allowed(runtime, origin):
+            text = self._mentioned_question(event)
+        question = parsed[1] if parsed and parsed[0] == "ai" else text
+        if not question or not (
+            len(question) > 2000
+            or request_notice(question)
+            or person_query(question)
+            or is_office_question(question)
         ):
-            return
-        parts = event.get_messages()
-        if not parts or not all(isinstance(part, (At, Plain)) for part in parts):
-            return
-        self_id = str(event.get_self_id())
-        if not any(isinstance(part, At) and str(part.qq) == self_id for part in parts):
-            return
-        text = " ".join(part.text for part in parts if isinstance(part, Plain)).strip()
-        # A slash command addressed to someone else isn't a question for our model.
-        if (
-            parse_command(text)
-            or is_slash_command(text)
-            or re.match(r"@\S+\s+[/／]", text)
-        ):
+            try:
+                await runtime.observe(
+                    origin,
+                    sender,
+                    event.get_sender_name(),
+                    slash or event.message_str,
+                    message_id,
+                    float(getattr(event.message_obj, "timestamp", None) or time.time()),
+                )
+            except Exception as exc:
+                logger.warning(f"滑稽后台消息处理失败：{type(exc).__name__}")
+        if not text or not self._auto_reply_allowed(runtime, origin):
             return
         if self.ai_gate.enter(origin, sender, message_id, 10) is not True:
             return
@@ -356,6 +341,24 @@ class HuajiPlugin(Star):
             logger.warning(f"滑稽自动回复失败：{type(exc).__name__}")
         finally:
             self.ai_gate.leave(origin)
+
+    @staticmethod
+    def _mentioned_question(event):
+        parts = event.get_messages()
+        if not parts or not all(isinstance(part, (At, Plain)) for part in parts):
+            return
+        self_id = str(event.get_self_id())
+        if not any(isinstance(part, At) and str(part.qq) == self_id for part in parts):
+            return
+        text = " ".join(part.text for part in parts if isinstance(part, Plain)).strip()
+        # A slash command addressed to someone else isn't a question for our model.
+        if (
+            parse_command(text)
+            or is_slash_command(text)
+            or re.match(r"@\S+\s+[/／]", text)
+        ):
+            return
+        return text
 
     def _auto_reply_allowed(self, runtime, origin):
         return (
