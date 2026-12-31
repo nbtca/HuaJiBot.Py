@@ -158,18 +158,23 @@ class HuajiPlugin(Star):
         provider = provider_id or await self.context.get_current_chat_provider_id(
             umo=origin
         )
-        context = {}
-        if isolated or quote:
-            context["tools"] = None
-            context["contexts"] = (
-                [{"role": "assistant", "content": quote}] if quote else []
+        started = time.perf_counter()
+        try:
+            response = await self.context.llm_generate(
+                chat_provider_id=provider,
+                prompt=text,
+                system_prompt=prompt,
+                tools=None,
+                contexts=[{"role": "assistant", "content": quote}] if quote else [],
             )
-        response = await self.context.llm_generate(
-            chat_provider_id=provider,
-            prompt=text,
-            system_prompt=prompt,
-            **context,
-        )
+        except Exception as exc:
+            status = getattr(exc, "status_code", None)
+            status = status if type(status) is int and 100 <= status <= 599 else "-"
+            logger.warning(
+                f"huaji generation failed: {type(exc).__name__} "
+                f"status={status} elapsed={time.perf_counter() - started:.2f}s"
+            )
+            raise
         return response.completion_text or ""
 
     async def initialize(self):

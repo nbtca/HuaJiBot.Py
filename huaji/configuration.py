@@ -3,6 +3,8 @@ import math
 from copy import deepcopy
 from urllib.parse import urlsplit
 
+from .ai_port import QUESTION_PROMPT
+
 SATURDAY_V3 = "https://api.nbtca.space/v3"
 
 DEFAULT_EXTENSIONS = {
@@ -104,6 +106,12 @@ def _merge_extensions(result, overrides):
 
 def normalize(raw):
     result = dict(raw)
+    if result.get("ai_system_prompt") in (
+        None,
+        "",
+        "你是 NBTCA 社团助手。请用简洁中文回答，不要声称执行了未实际执行的操作。",
+    ):
+        result["ai_system_prompt"] = QUESTION_PROMPT
     # AstrBot persists old defaults. Preserve deliberately configured gateways.
     if result.get("tickets_url", "").rstrip("/") in (
         "",

@@ -61,7 +61,8 @@
   "ai_system_prompt": {
     "type": "text",
     "description": "AI 命令提示词",
-    "default": "你是 NBTCA 社团助手。请用简洁中文回答，不要声称执行了未实际执行的操作。"
+    "hint": "留空使用内置的 NBTCA 问答提示词。",
+    "default": ""
   },
   "extensions_json": {
     "type": "text",

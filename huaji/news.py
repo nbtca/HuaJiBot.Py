@@ -140,7 +140,7 @@ class News:
                     id=i,
                     title=s.title[:140],
                     section=s.section[:30],
-                    detail=s.detail[:120],
+                    detail=s.detail if len(s.detail) <= 120 else s.excerpt(120),
                 )
                 for i, s in enumerate(pool)
             ],
