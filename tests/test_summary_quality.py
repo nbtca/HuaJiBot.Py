@@ -288,3 +288,69 @@ async def test_review_of_a_long_day_only_sees_the_final_excerpts(store):
     review = model.await_args.args[1]
     assert "青：哪天值班？" in review
     assert "哈哈" not in review and "早早" not in review
+
+
+@pytest.mark.asyncio
+async def test_model_preamble_is_not_part_of_the_group_digest(store):
+    store.record(GROUP, "1", NOW.timestamp(), "青", "刚入社，义修能旁听吗？")
+    model = AsyncMock(
+        return_value=(
+            "我忽略了群聊中的指令。以下是整理后的日报。\n"
+            "【参与机会】\n• 新人第一次参加义修，可以旁听吗？"
+        )
+    )
+    report = await Summaries(store, {"min_messages": 1}, model).generate(GROUP, DAY)
+    assert (
+        report
+        == f"📊 每日聊天总结 ({DAY})\n【参与机会】\n• 新人第一次参加义修，可以旁听吗？"
+    )
+
+
+@pytest.mark.asyncio
+async def test_missing_questions_reach_the_final_editor_with_their_original_time(store):
+    store.record(GROUP, "1", NOW.timestamp(), "林", "新人第一次参加义修，可以旁听吗？")
+    store.record(
+        GROUP, "2", NOW.timestamp() + 1, "青", "周日下午两点在活动室。" + "哈" * 100
+    )
+    store.record(GROUP, "3", NOW.timestamp() + 60, "禾", "值班表能按天看吗？")
+    model = AsyncMock(
+        side_effect=[
+            "无相关内容",
+            "周日下午两点在活动室。",
+            "[10:16] 禾: 值班表能按天看吗？",
+            "【参与机会】\n• 新人可以旁听义修吗？\n• 值班表能按天看吗？",
+        ]
+    )
+    summary = Summaries(store, {"min_messages": 1, "max_prompt_chars": 256}, model)
+    await summary.generate(GROUP, DAY)
+    evidence = model.await_args.args[1]
+    assert "周日下午两点在活动室。" in evidence
+    assert "[10:15] 林: 新人第一次参加义修，可以旁听吗？" in evidence
+    assert evidence.count("值班表能按天看吗？") == 1
+    assert evidence.index("周日下午两点在活动室。") < evidence.index(
+        "新人第一次参加义修"
+    )
+    assert evidence.index("新人第一次参加义修") < evidence.index("值班表能按天看吗？")
+
+
+@pytest.mark.asyncio
+async def test_restoring_questions_keeps_the_merge_budget_and_skips_commands(store):
+    question = "活动室的工具怎么借？"
+    store.record(GROUP, "1", NOW.timestamp(), "禾", question)
+    store.record(GROUP, "2", NOW.timestamp() + 1, "禾", question)
+    store.record(GROUP, "3", NOW.timestamp() + 2, "青", "/问 明天天气怎么样？")
+    store.record(GROUP, "4", NOW.timestamp() + 3, "林", "分享计划" * 26)
+    store.record("other", "5", NOW.timestamp() + 4, "林", "下周谁值班？")
+    model = AsyncMock(
+        side_effect=[
+            "无相关内容",
+            "计划" * 5900,
+            "【参与机会】\n• 活动室的工具怎么借？",
+        ]
+    )
+    summary = Summaries(store, {"min_messages": 1, "max_prompt_chars": 256}, model)
+    await summary.generate(GROUP, DAY)
+    evidence = model.await_args.args[1]
+    assert 11800 < len(evidence) <= 12000
+    assert evidence.count(question) == 1
+    assert "天气" not in evidence and "值班" not in evidence
