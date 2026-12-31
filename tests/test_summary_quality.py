@@ -238,3 +238,53 @@ async def test_a_task_on_the_heading_line_still_needs_evidence(store):
     model = AsyncMock(return_value="【参与机会】\n• 还需要人手。\n【待办】• 青：我来。")
     report = await Summaries(store, {"min_messages": 1}, model).generate(GROUP, DAY)
     assert report.endswith("【参与机会】\n• 还需要人手。")
+
+
+@pytest.mark.asyncio
+async def test_a_quiet_day_gets_one_more_read_for_overlooked_stories(store):
+    store.record(GROUP, "1", NOW.timestamp(), "禾", "第一次教 Git 忘开投影了。")
+    story = "【社区交流】\n• 第一次教 Git 的同学忘了开投影。"
+    model = AsyncMock(side_effect=["今天没有可整理的社务或社区交流。", story])
+    report = await Summaries(store, {"min_messages": 1}, model).generate(GROUP, DAY)
+    assert report.endswith(story)
+    assert "忘开投影" in model.await_args.args[1]
+
+
+@pytest.mark.asyncio
+async def test_a_quiet_day_can_still_have_nothing_to_report(store):
+    store.record(GROUP, "1", NOW.timestamp(), "禾", "晚安")
+    empty = "今天没有可整理的社务或社区交流。"
+    model = AsyncMock(return_value=empty)
+    report = await Summaries(store, {"min_messages": 1}, model).generate(GROUP, DAY)
+    assert report.endswith(empty)
+    assert model.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_review_respects_consent_revoked_after_the_first_read(store):
+    store.record(GROUP, "1", NOW.timestamp(), "禾", "有人能教我用烙铁吗？")
+    model = AsyncMock(return_value="今天没有可整理的社务或社区交流。")
+    summary = Summaries(store, {"min_messages": 1}, model)
+    with pytest.raises(SummaryError, match="授权已失效"):
+        await summary.generate(GROUP, DAY, authorized=lambda: not model.await_count)
+    assert model.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_review_of_a_long_day_only_sees_the_final_excerpts(store):
+    store.record(GROUP, "1", NOW.timestamp(), "禾", "早" * 100)
+    store.record(GROUP, "2", NOW.timestamp() + 1, "青", "哪天值班？" + "哈" * 80)
+    model = AsyncMock(
+        side_effect=[
+            "无相关内容",
+            "青：哪天值班？",
+            "今天没有可整理的社务或社区交流。",
+            "【参与机会】\n• 有人问哪天值班。",
+        ]
+    )
+    summary = Summaries(store, {"min_messages": 1, "max_prompt_chars": 256}, model)
+    report = await summary.generate(GROUP, DAY)
+    assert "哪天值班" in report
+    review = model.await_args.args[1]
+    assert "青：哪天值班？" in review
+    assert "哈哈" not in review and "早早" not in review
