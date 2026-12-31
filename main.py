@@ -467,6 +467,7 @@ class HuajiPlugin(Star):
                     command != "ai"
                     or len(parts) > 1
                     or "\n参考资料" in part
+                    or "\nSources" in part
                     or part.endswith(FORECAST_CREDIT)
                 ):
                     reply = reply.use_markdown(False)
@@ -483,7 +484,7 @@ class HuajiPlugin(Star):
             # Do not log URLs, tokens, prompts or exception bodies.
             runtime.health.last_command_error = time.time()
             logger.warning(f"滑稽插件命令失败：{type(exc).__name__}")
-            message = "服务暂时不可用，请稍后再试或联系管理员检查配置。"
+            message = "服务暂时不可用，过会儿再试。如果还是不行，把命令名和出错时间告诉管理员就好。"
             if (
                 getattr(exc, "status_code", None) == 429
                 or type(exc).__name__ == "RateLimitError"

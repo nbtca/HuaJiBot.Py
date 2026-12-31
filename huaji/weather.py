@@ -92,7 +92,7 @@ _PLACE = re.compile(
     r"(?:(?:请问|请|帮我|麻烦)[，,]?)?(?:查询|查一下|查下|查查|查|看看|看一下|告诉我)?"
     rf"({_WHEN})?({'|'.join(_CITIES)})市?({_WHEN})?的?"
 )
-_SCOPE = "目前只能查部分国内城市今天、明天或今明两天的天气。请写一个城市名，例如“宁波明天天气”。"
+_SCOPE = "我能查部分国内城市今明两天的天气。一次写一个城市，比如 /问 宁波明天天气。"
 FORECAST_CREDIT = "天气数据由 Open-Meteo 提供，已整理成中文。\nhttps://open-meteo.com/ CC BY 4.0 https://creativecommons.org/licenses/by/4.0/"
 
 
@@ -165,4 +165,4 @@ async def weather_answer(services, text, now) -> str | None:
         raw = await services.fetch(url, ttl=300)
         return _report(json.loads(raw), city, days, now)
     except (aiohttp.ClientError, OSError, ValueError, KeyError, IndexError, TypeError):
-        return f"暂时无法确认{city}的最新天气，请稍后再试。"
+        return f"没查到{city}的最新天气，稍后再试吧。"

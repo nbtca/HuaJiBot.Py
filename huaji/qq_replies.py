@@ -115,7 +115,8 @@ def _markdown(command, text, documents=None):
     if command == "ai":
         if text.endswith("\n" + FORECAST_CREDIT):
             return _weather(text)
-        body, sep, refs = text.rpartition("\n参考资料")
+        english = "\nSources" in text and "\n参考资料" not in text
+        body, sep, refs = text.rpartition("\nSources" if english else "\n参考资料")
         if not sep:
             return None
         lines = refs.splitlines()
@@ -129,16 +130,26 @@ def _markdown(command, text, documents=None):
         for i, link in enumerate(lines[1:], 1):
             title = documents.title_for(link) if documents else ""
             label = re.sub(r"[^\w\u3400-\u9fff .（）-]", "", title).strip()[:18]
-            links.append(f"[{label or f'原文 {i}'}]({link})")
+            if not label:
+                label = f"Source {i}" if english else f"原文 {i}"
+            links.append(f"[{label}]({link})")
         sources = "　".join(links)
         if lines[0]:
-            sources = "资料更新失败，沿用上次的版本。\n" + sources
+            sources = (
+                "Using the last saved copy.\n"
+                if english
+                else "资料更新失败，沿用上次的版本。\n"
+            ) + sources
         return (
             _without_links(body)
             + "\n\n"
             + sources
             + "　"
-            + _input("/问 ", "追问", reply=True)
+            + (
+                _input("/ai ", "Follow up", reply=True)
+                if english
+                else _input("/问 ", "追问", reply=True)
+            )
         )
     return None
 

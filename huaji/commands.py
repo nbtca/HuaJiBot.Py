@@ -114,13 +114,13 @@ class Commands:
         else:
             if self.config.get("ai_enabled", True):
                 section(
-                    "问答",
+                    "计协问答",
                     [
                         ("自由提问", "/问 "),
                         ("怎么加入", "/问 怎么加入计协？"),
                         ("宁波天气", "/问 今天宁波的天气怎么样？"),
                     ],
-                    "/问 怎么加入计协？\n把问题换成你想问的内容。也可以用 /ai。引用机器人的文字回复，再发 /问 就能继续追问。",
+                    "/问 怎么加入计协？\n也可以用 /ai。想追问时，引用我的文字回复，再写新问题，比如 /问 要带什么？",
                 )
             if self.config.get("calendar_enabled", True):
                 section(
@@ -270,18 +270,18 @@ class Commands:
             )
         if command == "ai":
             if not self.config.get("ai_enabled", True):
-                return "AI 入口已关闭。"
+                return "本群的问答功能已关闭。"
             if not argument:
-                return "用法：/问 问题"
+                return "在 /问 后面写上问题，比如 /问 怎么加入计协？"
             if len(argument) > 2000:
-                return "问题请限制在 2000 字以内。"
+                return "问题超过了 2000 字，分几次问吧。"
             if notice := request_notice(argument):
                 return notice
             result = await self._lookup(origin, argument)
             if result is not None:
                 return result if self.runtime.allowed(origin) else None
             if quote == "":
-                return "无法确认引用的是机器人回复，或引用内容无法读取。请用 /问 重新写出完整问题。"
+                return "我没法核对这条引用。请在 /问 后面写出完整问题。"
             if quote and (notice := response_notice(quote) or request_notice(quote)):
                 return notice
             answer = await answer_question(
@@ -295,7 +295,7 @@ class Commands:
             if not self.runtime.allowed(origin):
                 return None
             if not answer:
-                return "模型未返回文本。"
+                return "这次没能答上来。过会儿再试试。"
             return response_notice(answer) or answer
         return self.help_text(origin)
 
