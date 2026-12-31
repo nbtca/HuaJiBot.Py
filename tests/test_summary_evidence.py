@@ -107,6 +107,36 @@ async def test_review_adds_only_missing_facts_without_reopening_a_solved_questio
 
 
 @pytest.mark.asyncio
+async def test_review_marks_the_omitted_story_but_not_its_neighbors(store):
+    store.record(GROUP, "1", NOW.timestamp(), "甲", "义修改到 B203。")
+    store.record(
+        GROUP, "2", NOW.timestamp() + 1, "乙", "第一次给协会博客投稿，终于通过了。"
+    )
+    store.record(GROUP, "3", NOW.timestamp() + 2, "丙", "我负责发海报。")
+    model = AsyncMock(
+        side_effect=[
+            '[["进展",[1],"义修改到 B203。"],["待办",[3],""]]',
+            '[["交流",[2],"有人第一次给协会博客投稿并通过。"]]',
+        ]
+    )
+    report = await Summaries(store, {"min_messages": 1}, model).generate(GROUP, DAY)
+    assert model.await_count == 2
+    review = model.await_args.args[1]
+    assert "待核 2 " in review and review.count("待核") == 1
+    assert "B203" in review and "发海报" in review
+    assert "【社区交流】\n• 有人第一次给协会博客投稿并通过。" in report
+
+
+@pytest.mark.asyncio
+async def test_omitted_private_story_never_falls_back_to_a_raw_quote(store):
+    store.record(GROUP, "1", NOW.timestamp(), "甲", "义修改到 B203。")
+    store.record(GROUP, "2", NOW.timestamp() + 1, "乙", "第一次去医院，终于出院了。")
+    model = AsyncMock(side_effect=['[["进展",[1],"义修改到 B203。"]]', "[]"])
+    report = await Summaries(store, {"min_messages": 1}, model).generate(GROUP, DAY)
+    assert "出院" not in report and "B203" in report
+
+
+@pytest.mark.asyncio
 async def test_review_cannot_run_after_consent_is_revoked(store):
     store.record(GROUP, "1", NOW.timestamp(), "甲", "周末维修培训在哪儿集合？")
     store.record(GROUP, "2", NOW.timestamp() + 1, "乙", "CA101 改到周六。")

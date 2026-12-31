@@ -418,6 +418,8 @@ class Evidence:
         for n in [*missing, *sorted(context - wanted)]:
             if n in self.sources:
                 line = f"{n} {self.sources[n]}\n"
+                if n in wanted and len(line) + len("待核 ") <= limit:
+                    line = "待核 " + line
                 if len(line) <= limit:
                     lines[n] = line
                     limit -= len(line)
