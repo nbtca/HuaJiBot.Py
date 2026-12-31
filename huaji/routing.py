@@ -4,6 +4,8 @@ import re
 import time
 from collections import OrderedDict
 
+from .services import WEEK_RANGE
+
 ALIASES = {
     "codex": "reset",
     "codexreset": "reset",
@@ -32,15 +34,16 @@ ALIASES = {
     "ai": "ai",
     "问": "ai",
 }
-# A typed "@name" is plain text, not a mention. Accept it only before a slash command.
-TEXT_MENTION = r"@\S+\s+(?=/)"
-SLASH = re.compile(r"^(?:@\S+\s+)?[/／]")
-PATTERN = (
-    r"^(?:"
-    + TEXT_MENTION
-    + r")?/?(?:"
-    + "|".join(map(re.escape, ALIASES))
-    + r")(?:\s|$)"
+SUMMARY_DAYS = {"": 1, "昨天": 1, "今天": 0, "前天": 2}
+EVENTS = {
+    "加入": "JoinLeft",
+    "聊天": "Chat",
+    "死亡": "PlayerDeath",
+    "进度": "PlayerAchievement",
+}
+SLASH = re.compile(r"(?:@nbtca-claw\s+)?[/／]")
+PATTERN = re.compile(
+    rf"^({SLASH.pattern})?({'|'.join(map(re.escape, ALIASES))})(?:\s+|$)"
 )
 
 
@@ -48,14 +51,58 @@ def is_slash_command(text):
     return bool(SLASH.match(text.lstrip()))
 
 
-def parse_command(text):
-    text = re.sub("^" + TEXT_MENTION, "", text.strip()).removeprefix("/")
+def parse_weeks(text):
+    """Return the week count, or the reply text for invalid input."""
+    if text and not re.fullmatch(r"[+-]?\d+", text):
+        return "参数错误"
+    try:
+        weeks = int(text or "1")
+    except ValueError:
+        return "参数错误"
+    low, high = WEEK_RANGE
+    if not low <= weeks <= high:
+        return f"超出范围 [{low},{high}] "
+    return weeks
+
+
+def parse_detail(text):
+    """Return (index, weeks), or the reply text for invalid input."""
     parts = text.split(maxsplit=1)
-    if not parts:
+    try:
+        index = int(parts[0]) if parts and parts[0].isdecimal() else 0
+    except ValueError:
+        index = 0
+    if index < 1:
+        return "请提供日程序号，例如：日程详情 2"
+    weeks = parse_weeks(parts[1] if len(parts) > 1 else "")
+    return weeks if isinstance(weeks, str) else (index, weeks)
+
+
+def _bare_query(head, argument):
+    if head == "日程":
+        return isinstance(parse_weeks(argument), int)
+    if head == "日程详情":
+        return isinstance(parse_detail(argument), tuple)
+    if head == "总结":
+        return argument in SUMMARY_DAYS
+    if head == "事件":
+        return not argument or argument in EVENTS
+    if head == "资讯":
+        return argument in ("", "早报")
+    return not argument and head in {"最近日程", "帮助", "状态", "工单", "查询", "早报"}
+
+
+def parse_command(text):
+    """Accept complete Chinese queries and preserve invalid slash arguments for help."""
+    text = text.strip()
+    match = PATTERN.match(text)
+    if not match:
         return None
-    head, tail = parts[0], parts[1] if len(parts) > 1 else ""
-    command = ALIASES.get(head)
-    return (command, tail) if command else None
+    slash, head = match.groups()
+    argument = text[match.end() :]
+    if not slash and not _bare_query(head, argument):
+        return None
+    return ALIASES[head], argument
 
 
 def expire(entries, now, window=300):

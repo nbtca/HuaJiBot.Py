@@ -3,6 +3,7 @@
 import asyncio
 import json
 import math
+import re
 import time
 from functools import partial
 
@@ -13,11 +14,11 @@ from astrbot.api.star import Context, Star, StarTools
 
 from .huaji import REVISION, VERSION
 from .huaji.ai_port import guarded_reply
-from .huaji.commands import Commands, parse_weeks
+from .huaji.commands import Commands
 from .huaji.configuration import normalize
 from .huaji.push_rules import PushRulesPanel, RulesConflict
 from .huaji.qq_delivery import QQGroupDelivery
-from .huaji.routing import PATTERN, Gate, is_slash_command, parse_command
+from .huaji.routing import Gate, is_slash_command, parse_command, parse_weeks
 from .huaji.runtime import Runtime
 from .huaji.services import Services, schedule_text
 
@@ -49,6 +50,17 @@ def _slash_text(event):
         if text and is_slash_command(text):
             return text
     return None
+
+
+def _command(event):
+    if event.get_platform_name() not in QQ_PLATFORMS:
+        return None
+    return parse_command(_slash_text(event) or event.message_str)
+
+
+class QQCommand(filter.CustomFilter):
+    def filter(self, event: AstrMessageEvent, cfg: AstrBotConfig) -> bool:
+        return _command(event) is not None
 
 
 class UnknownQQSlashCommand(filter.CustomFilter):
@@ -167,6 +179,21 @@ class HuajiPlugin(Star):
         if not _has_host_command(event):
             event.should_call_llm(True)
 
+    def _is_bot(self, event, sender):
+        if sender == str(event.get_self_id()) or sender in self.config.get(
+            "ignored_bot_ids", []
+        ):
+            return True
+        raw = getattr(event.message_obj, "raw_message", None)
+        author = (
+            raw.get("author") if isinstance(raw, dict) else getattr(raw, "author", None)
+        )
+        return (
+            author.get("bot", False)
+            if isinstance(author, dict)
+            else getattr(author, "bot", False)
+        )
+
     @filter.event_message_type(filter.EventMessageType.GROUP_MESSAGE, priority=200)
     async def observe(self, event: AstrMessageEvent):
         runtime = self.runtime
@@ -183,23 +210,7 @@ class HuajiPlugin(Star):
         if slash and not parse_command(slash):
             return
         sender = str(event.get_sender_id())
-        raw = getattr(event.message_obj, "raw_message", None)
-        author = (
-            raw.get("author", {})
-            if isinstance(raw, dict)
-            else getattr(raw, "author", None)
-        )
-        bot_flag = (
-            author.get("bot", False)
-            if isinstance(author, dict)
-            else getattr(author, "bot", False)
-        )
-        self_id = str(event.get_self_id())
-        if (
-            sender == self_id
-            or bot_flag
-            or sender in self.config.get("ignored_bot_ids", [])
-        ):
+        if self._is_bot(event, sender):
             return
         origin = event.unified_msg_origin
         message_id = str(getattr(event.message_obj, "message_id", "") or "")
@@ -208,7 +219,7 @@ class HuajiPlugin(Star):
                 origin,
                 sender,
                 event.get_sender_name(),
-                event.message_str,
+                slash or event.message_str,
                 message_id,
                 float(getattr(event.message_obj, "timestamp", None) or time.time()),
             )
@@ -224,10 +235,16 @@ class HuajiPlugin(Star):
         parts = event.get_messages()
         if not parts or not all(isinstance(part, (At, Plain)) for part in parts):
             return
+        self_id = str(event.get_self_id())
         if not any(isinstance(part, At) and str(part.qq) == self_id for part in parts):
             return
         text = " ".join(part.text for part in parts if isinstance(part, Plain)).strip()
-        if parse_command(text) is not None or is_slash_command(text):
+        # A slash command addressed to someone else isn't a question for our model.
+        if (
+            parse_command(text)
+            or is_slash_command(text)
+            or re.match(r"@\S+\s+[/／]", text)
+        ):
             return
         if self.ai_gate.enter(origin, sender, message_id, 10) is not True:
             return
@@ -248,12 +265,9 @@ class HuajiPlugin(Star):
             and runtime.allowed(origin)
         )
 
-    @filter.regex(PATTERN, priority=100)
+    @filter.custom_filter(QQCommand, priority=100)
     async def on_command(self, event: AstrMessageEvent):
-        """复用 HuaJiBot 的命令词和别名；命中后才执行业务。"""
-        if event.get_platform_name() not in QQ_PLATFORMS:
-            return
-        parsed = parse_command(_slash_text(event) or event.message_str)
+        parsed = _command(event)
         if parsed is None:
             return
         origin = event.unified_msg_origin
@@ -267,7 +281,7 @@ class HuajiPlugin(Star):
         if parsed[0] != "ai" and _has_host_command(event):
             return
         sender = str(event.get_sender_id())
-        if sender == str(event.get_self_id()):
+        if self._is_bot(event, sender):
             event.stop_event()
             return
         event.should_call_llm(True)

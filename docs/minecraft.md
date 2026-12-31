@@ -8,7 +8,9 @@
 
 Forge 1.20.1（47.x）可安装仓库内的只读玩家查询模组。在装有 JDK 17 或更新版本的 Linux 上运行 `bash integrations/forge-player-status/build.sh /path/to/forge/libraries`，将生成的 JAR 放入服务端 `mods` 并重启。模组每 100 个服务器 tick 原子更新工作目录下的 `huaji-player-status/players.json`。将整个快照目录只读挂载给 AstrBot，并在对应的 `minecraft_servers` 项设置 `"player_snapshot":"/run/huaji-gto/players.json"`。超过 30 秒的快照会标为不可用，并回退到状态响应中的玩家样本。
 
-连接参数可从原 MessageBridge 配置转换，目标使用官方群 UMO，`legacy_group_id` 保留游戏桥期待的旧群号。`to_client` 控制群聊转入游戏，`from_client` 控制游戏事件转入群聊。聊天、加入／离开、死亡和进度事件可在“推送规则”面板及群内 `事件` 命令中调整。`查询` 通过原 `get_player_list_request` 协议收集服务器玩家列表。
+连接参数可从原 MessageBridge 配置转换，目标使用官方群 UMO，`legacy_group_id` 保留游戏桥期待的旧群号。`to_client` 控制群聊转入游戏，`from_client` 控制游戏事件转入群聊。`查询` 通过原 `get_player_list_request` 协议收集服务器玩家列表。
+
+群里发 `事件` 可以查看全部转发开关，发 `事件 聊天` 可以单独查看聊天转发状态。管理员可以在“推送规则”面板上调整开关，也可以发 `/事件 聊天 关` 或 `/事件 聊天 开`。修改开关时必须加斜杠。把 `聊天` 换成 `加入`、`死亡` 或 `进度` 即可调整其他事件，其中 `加入` 同时控制进服和离服通知。
 
 消息桥根据 ServerlessMQ 的 `active_clients_change` 广播统计在线 Minecraft 连接数。收到所有服务器的玩家列表后，查询立即返回，空列表也算一次回复。同一主题下的服务器应使用不同的 `source.display_name`，同名回复只计一次。没有收到广播、无法识别客户端类型、查询期间连接名单变化或回复不全时，消息桥会等满 10 秒再返回已收到的结果。
 

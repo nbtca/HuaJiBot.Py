@@ -26,16 +26,23 @@ HuaJiBot.Py 把 [HuaJiBot.NET](https://github.com/nbtca/HuaJiBot.NET) 的业务�
 | `最近日程` | 未来 14 天内最近一项日程的完整说明 |
 | `工单` | 以图片卡片按状态列出全部活动维修工单，超期的标红 |
 | `查询` | Minecraft 服务器在线玩家、延迟和所在世界 |
-| `事件 [类型] [开/关]` | 查看或修改游戏事件转发开关，修改需要管理员 |
+| `事件` 或 `事件 类型` | 查看全部或某类游戏事件的转发状态 |
+| `/事件 类型 开/关` | 管理员修改游戏事件转发设置，例如 `/事件 聊天 关` |
 | `总结 [今天/昨天/前天]` | 群聊摘要，需要先开启消息记录 |
-| `公告 内容` | 管理员在当前群发文本公告 |
-| `问 问题` | 用 AstrBot 当前模型回答单轮问题 |
+| `/公告 内容` | 管理员在当前群发文本公告 |
+| `/问 问题` 或 `/ai 问题` | 用 AstrBot 当前模型回答单轮问题 |
 | `/codex`（兼容 `/codexreset`） | 查询 [AIHOT](https://aihot.news/api/v1/codex-resets) 最近收录的 Tibo（@thsottiaux）Codex 额度重置公告，显示北京时间和来源名称，不含原帖链接。主源不可用时改查 [Codex Resets](https://codex-resets.com/api/v1/resets) 英文原文。共享缓存 60 秒，收录可能延迟，预告不代表个人额度已到账。`/reset` 由 AstrBot 处理，可能清空会话上下文。 |
-| `早报` 或 `资讯 早报` | 查看最新一期橘鸦 AI 早报 |
+| `早报`、`资讯` 或 `资讯 早报` | 查看最新一期橘鸦 AI 早报 |
 | `状态` | 插件版本、构建提交号和通知队列状态 |
 | `帮助` | 命令列表 |
 
-命令可以加 `/` 前缀，也可以先 @ 机器人。插件按命令词匹配，`日程 2` 会触发，`明天日程是什么` 不会。`问` 和 `总结` 使用模型。早报在开启自动播报和模型排序后，可能调用模型给公开资讯排序。
+中文查询可以直接发，整条消息要符合表里的格式。发 `日程 2` 会查未来两周的日程，`日程 有变吗` 按普通聊天处理。
+
+英文命令一律要加斜杠，中文的 `/问`、`/公告` 和修改开关的 `/事件` 也一样。半角 `/` 和全角 `／` 都可以用。例如 `/next` 和 `／最近日程` 都能查最近日程，`next month` 不会触发命令。
+
+也可以先在 QQ 里 @ 机器人，再按上面的格式发命令。如果手动输入名字，只有 `@nbtca-claw` 后接斜杠命令才会生效，例如 `@nbtca-claw /日程`。
+
+`/问`、`/ai` 和 `总结` 使用模型。早报在开启自动播报和模型排序后，可能调用模型给公开资讯排序。
 
 配置推送目标后，机器人可以发送以下通知。
 
@@ -80,7 +87,7 @@ Get-Content -Raw -Encoding utf8 tools/qq_panel.py | ssh macmini "$remote --apply
 1. 部署 AstrBot 4.29.4 或兼容的 4.x 版本，用 `qq_official` 或 `qq_official_webhook` 适配器连接 QQ。
 2. 从 [CI 构建产物](https://github.com/nbtca/HuaJiBot.Py/actions/workflows/ci.yml)下载 `astrbot_plugin_huaji-v0.6.1.zip`，在 AstrBot WebUI 上传安装。手动安装时插件目录必须叫 `astrbot_plugin_huaji`。
 3. 在插件设置里填写 `allowed_sessions` 和 `admin_ids`。`allowed_sessions` 是群的完整 UMO，可在群里发送 `/sid` 获取；名单为空时不响应任何群。
-4. 在群里发送 `@机器人 日程` 测试。
+4. 在群里发送 `日程` 测试。
 
 后台功能写在插件设置的“高级业务配置 JSON”里，以 [`config/extensions.example.json`](config/extensions.example.json) 为起点编辑。各字段的说明见[配置参考](docs/configuration.md)。
 

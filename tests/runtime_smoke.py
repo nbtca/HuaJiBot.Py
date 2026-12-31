@@ -101,6 +101,17 @@ async def check():
         ):
             await asyncio.gather(plugin.initialize(), plugin.initialize())
             starts.assert_awaited_once()
+        command_filter = module.QQCommand()
+        chat = event("next month", "chat")
+        assert not command_filter.filter(chat, config)
+        await plugin.on_command(chat)
+        chat.stop_event.assert_not_called()
+        chat.send.assert_not_awaited()
+        explicit = event("/next year", "explicit")
+        explicit.message_str = "next year"
+        assert command_filter.filter(explicit, config)
+        await plugin.on_command(explicit)
+        assert text_of(explicit) == "用法：最近日程"
         e = event("帮助", "a")
         await plugin.on_command(e)
         assert e.send.await_count == 1
@@ -118,10 +129,10 @@ async def check():
         await plugin.ignore_unknown_slash(e)
         e.stop_event.assert_not_called()
         e.should_call_llm.assert_not_called()
-        e = event("公告 test", "c")
+        e = event("/公告 test", "c")
         await plugin.on_command(e)
         assert "管理员" in text_of(e)
-        e = event("问 hello", "d")
+        e = event("/问 hello", "d")
         await plugin.on_command(e)
         context.llm_generate.assert_awaited_once()
         assert text_of(e) == "test answer"
@@ -182,7 +193,7 @@ async def check():
             context.llm_generate.await_args.kwargs["chat_provider_id"]
             == "summary-provider"
         )
-        e = event("ai hello", "explicit-provider")
+        e = event("/ai hello", "explicit-provider")
         await plugin.on_command(e)
         assert (
             context.llm_generate.await_args.kwargs["chat_provider_id"]
@@ -258,9 +269,12 @@ async def check():
             "状态 可选：true、false\n当前聊天状态：True"
         )
         assert (
-            await reply("事件 聊天 关", "ev3") == "只有机器人管理员可以修改事件转发设置"
+            await reply("/事件 聊天 关", "ev3")
+            == "只有机器人管理员可以修改事件转发设置"
         )
-        assert await reply("事件 聊天 关", "ev4", "admin") == "已 关闭 事件 聊天 的转发"
+        assert (
+            await reply("/事件 聊天 关", "ev4", "admin") == "已 关闭 事件 聊天 的转发"
+        )
         assert "    聊天：关闭" in await reply("事件", "ev5")
         plugin.config["minecraft_clients"] = []
 

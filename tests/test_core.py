@@ -23,11 +23,18 @@ from icalendar import Calendar
         ("/工单", ("tickets", "")),
         ("查询", ("mc", "")),
         ("帮助", ("help", "")),
-        ("公告 多词 公告内容", ("announce", "多词 公告内容")),
+        ("/公告 多词 公告内容", ("announce", "多词 公告内容")),
         ("日程\t2", ("schedule", "2")),
-        ("ai hello world", ("ai", "hello world")),
+        ("日程详情 2　-1", ("detail", "2　-1")),
+        ("总结 今天", ("summary", "今天")),
+        ("事件 聊天", ("events", "聊天")),
+        ("资讯 早报", ("news", "早报")),
+        ("/ai hello world", ("ai", "hello world")),
+        ("／问 你好", ("ai", "你好")),
+        ("／next year", ("next", "year")),
+        ("/事件 聊天 关", ("events", "聊天 关")),
         ("@nbtca-claw /最近日程", ("next", "")),
-        ("@bot  /日程 2", ("schedule", "2")),
+        ("@nbtca-claw  ／日程 2", ("schedule", "2")),
     ],
 )
 def test_commands(text, result):
@@ -52,11 +59,47 @@ def test_commands(text, result):
         "滑稽",
         "@someone 日程",
         "@someone /未知命令",
+        "@someone /ai hello",
+        "@bot  /日程 2",
+        "@nbtca-claw2 /公告 内容",
         "@someone",
     ],
 )
 def test_chat_does_not_trigger(text):
     assert not re.search(PATTERN, text)
+    assert parse_command(text) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "next month",
+        "next year",
+        "next\nmonth",
+        "next　year",
+        "见面时间 next week",
+        "公告 多词 公告内容",
+        "问 hello",
+        "事件 聊天 关",
+        "事件 聊天 OFF",
+        "事件 聊天 群",
+        "日程 49",
+        "日程 1_0",
+        "日程详情",
+        "日程详情 0",
+        "日程详情 2 -129",
+        "日程详情 2 3 4",
+        "总结 明天",
+        "早报 早报",
+        "资讯 新闻",
+        "帮助 我一下",
+        "状态 还不错",
+        "工单 还没关",
+        "最近日程 有变",
+        "查询 一下",
+    ],
+)
+def test_ordinary_phrases_are_not_commands(text):
     assert parse_command(text) is None
 
 

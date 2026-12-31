@@ -12,7 +12,11 @@
 | GitHubBridge/EventDispatch、ServerlessMQ、ShortLinkApi | github_bridge.py、runtime.py、transports.py | 恢复默认分支、机器人账号和 issue 动作筛选，支持点目录源码推送及元数据过滤、PR 合并摘要、中文图片卡片、头像与统计、短链及 Cloudflare Access 鉴权。兼容原 MQ 包和签名 Webhook，按仓库路由并隔离私有仓库 |
 | DailySummary | summaries.py、state.py、runtime.py、main.py | 明确授权群记录、北京时间日期范围、定时重试、超时与清理。生成失败后在下次定时任务前分散重试，重启后沿用原来的次数和时间。提示词、按消息切段、分段摘要合并、输出标题以及手动总结的回执、超时和失败提示与 .NET 一致，未开启的群不回应。.NET 的独立 `Model` 改为可选的 `summary.provider_id`，需手动填写；原 LiteDB 聊天历史尚待导入 |
 | PushPanel/PushRules | push_rules.py、views/push-rules、AstrBot 插件 Web API | 迁移五组规则的可视化编辑，复用 Dashboard 鉴权。保存后更新运行配置，提供输入校验、写盘失败回滚和版本冲突检测。原 /api/rules 由插件扩展 API 承接 |
-| AIChat/ExportFunctions | AstrBot 原生模型 + huaji_calendar、huaji_query 工具 | 保留单轮“问”命令，提供只读业务工具。原多模态、引用会话、人设/MCP 由 AstrBot 原生能力承担，未做与 .NET 逐条行为等价验证 |
+| AIChat/ExportFunctions | AstrBot 原生模型 + huaji_calendar、huaji_query 工具 | 保留单轮提问命令 `/问`，提供只读业务工具。原多模态、引用会话、人设/MCP 由 AstrBot 原生能力承担，未做与 .NET 逐条行为等价验证 |
+
+## 更新群内命令
+
+现有配置无需修改。请把快捷短语和脚本里的英文命令改为带斜杠的写法，例如把 `next` 改成 `/next`。提问命令、公告和游戏事件开关也要加斜杠，例如 `/问 怎么查看日程`、`/公告 活动延期`、`/事件 聊天 关`。中文查询仍可直接发送，例如 `日程详情 2 -1`、`总结 今天` 和 `事件 聊天`。
 
 ## Python 版新增功能
 
@@ -35,9 +39,9 @@
 
 ## 建议验收顺序
 
-1. 导入完整 UMO 白名单及 UID 管理员；确认 `帮助` 及 `@机器人 帮助` 都可达。
+1. 导入完整 UMO 白名单和管理员 UID。在群里发送 `帮助`，等命令冷却结束后用 QQ 的 @ 功能提及机器人并发送 `帮助`，确认两次都能收到回复。
 2. 测试日程正负周数、最近日程；在 repair.reminder_sessions 中的群发送 `工单`，核对完整工单数量。
-3. 只接入一个游戏桥，验证 `查询` 中玩家名称／世界，并双向发一条测试聊天；验证 `事件 聊天 关`。
+3. 只接入一个游戏桥，核对 `查询` 返回的玩家名称和世界，双向各发一条测试消息。用 `事件 聊天` 查看当前设置，再由管理员测试 `/事件 聊天 关`，测完恢复原设置。
 4. 在测试目标启用 GitHub 或 NSQ，确认路由和重复事件行为，验证断线恢复与发送失败队列。
 5. 在测试群开启记录和日报；确认不会包含其他群或启用前的记录，再开启定时推送。
 6. 按需启用日历提醒与工单超期提醒，核对北京时间和过滤规则。

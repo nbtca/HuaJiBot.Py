@@ -55,7 +55,7 @@
   },
   "ai_enabled": {
     "type": "bool",
-    "description": "启用显式 ai／问 命令",
+    "description": "启用 /ai 和 /问 命令",
     "default": true
   },
   "ai_system_prompt": {
@@ -74,7 +74,7 @@
   "ignored_bot_ids": {
     "type": "list",
     "description": "忽略的其他机器人 UID",
-    "hint": "游戏桥转发和日报记录忽略这些账号，避免与旧 .NET 机器人互相转发。",
+    "hint": "这些账号的消息不会触发插件命令或自动回复，也不会转发到游戏或计入日报。",
     "default": []
   }
 }

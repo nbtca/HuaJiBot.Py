@@ -39,15 +39,52 @@ async def commands(tmp_path):
     "text, result",
     [
         ("/日程详情 1", ("detail", "1")),
-        ("@bot /detail 2 -1", ("detail", "2 -1")),
+        ("@nbtca-claw /detail 2 -1", ("detail", "2 -1")),
         ("资讯", ("news", "")),
         ("/早报", ("news", "")),
-        ("events 聊天 OFF", ("events", "聊天 OFF")),
+        ("/events 聊天 OFF", ("events", "聊天 OFF")),
     ],
 )
 def test_command_aliases(text, result):
     assert re.match(routing.PATTERN, text)
     assert routing.parse_command(text) == result
+
+
+@pytest.mark.parametrize("alias", routing.ALIASES)
+def test_aliases_require_explicit_intent(alias):
+    assert routing.parse_command(f"/{alias} text") == (routing.ALIASES[alias], "text")
+    assert routing.parse_command(f"{alias} text") is None
+
+
+@pytest.mark.parametrize(
+    "alias", [name for name in routing.ALIASES if name.isascii()] + ["问", "公告"]
+)
+def test_slash_only_commands_never_trigger_alone(alias):
+    assert routing.parse_command(alias) is None
+    assert routing.parse_command("/" + alias) == (routing.ALIASES[alias], "")
+
+
+@pytest.mark.asyncio
+async def test_explicit_usage_and_whitespace(commands):
+    command = commands.dispatch
+    assert "用法" in await command("help", "me", GROUP, "user")
+    assert "用法" in await command("status", "update", GROUP, "user")
+    assert "用法" in await command("next", "year", GROUP, "user")
+    assert "参数错误" in await command("schedule", "1_0", GROUP, "user")
+    commands.services.calendar.assert_not_awaited()
+    assert await command("detail", "2　-1", GROUP, "user") == "calendar"
+    commands.services.calendar.assert_awaited_once_with(detail_text, 2, -1)
+
+
+@pytest.mark.asyncio
+async def test_event_switch_only_writes_active_rules(commands):
+    active = {"session": GROUP, "events_revision": "a"}
+    disabled = {"session": GROUP, "events_revision": "b", "enabled": False}
+    commands.config["minecraft_clients"] = [{"groups": [active, disabled]}]
+    result = await commands.dispatch("events", "聊天\t关", GROUP, "admin")
+    assert "已 关闭" in result
+    assert commands.runtime.disabled_events(active) == ["Chat"]
+    assert commands.runtime.disabled_events(disabled) == []
 
 
 @pytest.mark.asyncio

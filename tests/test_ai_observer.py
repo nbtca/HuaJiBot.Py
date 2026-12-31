@@ -1,6 +1,5 @@
 import asyncio
 import importlib.util
-import re
 import sys
 import types
 from pathlib import Path
@@ -280,6 +279,10 @@ async def test_unknown_slash_suppresses_fallback_without_stopping_plugins(
         ("/codexreset", ("reset", "")),
         ("/ai hello", ("ai", "hello")),
         ("/问 你好", ("ai", "你好")),
+        ("/next", ("next", "")),
+        ("／next year", ("next", "year")),
+        ("/公告 内容", ("announce", "内容")),
+        ("/事件 聊天 关", ("events", "聊天 关")),
     ],
 )
 async def test_explicit_command_dispatches_once_without_auto_ai(
@@ -287,9 +290,10 @@ async def test_explicit_command_dispatches_once_without_auto_ai(
 ):
     plugin, event, At, Plain = observer
     e = event([At("bot"), Plain(text)])
+    assert main.QQCommand().filter(e, {})
     e.message_str = text[1:]
     plugin.dispatch = AsyncMock(return_value=None)
-    assert re.match(main.PATTERN, text) and re.match(main.PATTERN, e.message_str)
+    assert main.QQCommand().filter(e, {})
     assert not main.UnknownQQSlashCommand().filter(e, {})
     await plugin.observe(e)
     await plugin.on_command(e)
@@ -297,6 +301,69 @@ async def test_explicit_command_dispatches_once_without_auto_ai(
     plugin.context.llm_generate.assert_not_awaited()
     e.stop_event.assert_called_once()
     e.should_call_llm.assert_called_with(True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text",
+    [
+        "next month",
+        "next year",
+        "问 hello",
+        "ai hello",
+        "summary report",
+        "公告 test",
+        "事件 聊天 关",
+        "@bot /ai hello",
+        "@someone /状态",
+    ],
+)
+async def test_chat_does_not_consume_the_next_command(main, observer, text):
+    plugin, event, _, Plain = observer
+    plugin.dispatch = AsyncMock(return_value=None)
+    chat = event([Plain(text)])
+    await plugin.observe(chat)
+    await plugin.on_command(chat)
+    chat.stop_event.assert_not_called()
+    chat.send.assert_not_awaited()
+    plugin.context.llm_generate.assert_not_awaited()
+    assert not main.QQCommand().filter(chat, {})
+    command = event([Plain("/next")], message_id="2")
+    await plugin.on_command(command)
+    plugin.dispatch.assert_awaited_once_with("next", "", command)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sender,bot", [("ignored", False), ("other", True)])
+async def test_ignored_bots_cannot_run_commands(observer, sender, bot):
+    plugin, event, _, Plain = observer
+    plugin.config["ignored_bot_ids"] = ["ignored"]
+    plugin.dispatch = AsyncMock(return_value=None)
+    e = event([Plain("/ai hello")], sender=sender)
+    e.message_obj.raw_message = {"author": {"bot": bot}}
+    await plugin.observe(e)
+    await plugin.on_command(e)
+    plugin.dispatch.assert_not_awaited()
+    plugin.runtime.observe.assert_not_awaited()
+    e.send.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_bridge_distinguishes_chat_and_stripped_slashes(main, observer, tmp_path):
+    plugin, event, _, Plain = observer
+    bot = main.Runtime(plugin.config, None, tmp_path, AsyncMock(), AsyncMock(), Mock())
+    plugin.runtime = bot
+    bridge = SimpleNamespace(config={"groups": [{"session": GROUP}]}, send=AsyncMock())
+    bot.bridges.append(bridge)
+    try:
+        await plugin.observe(event([Plain("next year")]))
+        command = event([Plain("/next")], message_id="2")
+        command.message_str = "next"
+        await plugin.observe(command)
+        bridge.send.assert_awaited_once()
+        assert bridge.send.await_args.args[0]["data"]["message"] == "next year"
+    finally:
+        await bot.close()
 
 
 @pytest.mark.asyncio
