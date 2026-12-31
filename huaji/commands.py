@@ -152,7 +152,7 @@ class Commands:
                 usage += "\n/维修 绑定 登录本人的 NBTCA 账号。确认后用 /维修 队列 或 /维修 42 查询，发 /维修 解绑 退出。"
             section("维修", repairs, usage)
         news = (
-            [("AI 早报", "/早报"), ("文字早报", "/早报 文字")]
+            [("看早报", "/早报"), ("文字早报", "/早报 文字")]
             if not minecraft and self.runtime.news
             else []
         )

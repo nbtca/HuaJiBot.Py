@@ -21,6 +21,7 @@ FILES = [
     "huaji/public_roles.py",
     "huaji/codex_reset.py",
     "huaji/minecraft.py",
+    "huaji/message_text.py",
     "huaji/outbox.py",
     "huaji/scheduler.py",
     "huaji/shared_io.py",

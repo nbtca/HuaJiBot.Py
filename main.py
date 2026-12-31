@@ -22,6 +22,7 @@ from .huaji.ai_port import (
 from .huaji.commands import Commands
 from .huaji.configuration import normalize
 from .huaji.documents import answer_question
+from .huaji.message_text import message_parts
 from .huaji.public_roles import is_office_question
 from .huaji.push_rules import PushRulesPanel, RulesConflict
 from .huaji.qq_delivery import QQGroupDelivery
@@ -30,6 +31,7 @@ from .huaji.repair_access import contains_repair
 from .huaji.routing import Gate, is_slash_command, parse_command, parse_weeks
 from .huaji.runtime import Runtime
 from .huaji.services import Services, schedule_text
+from .huaji.weather import FORECAST_CREDIT
 
 QQ_PLATFORMS = {"qq_official", "qq_official_webhook"}
 COMMAND_FILTERS = {"CommandFilter", "CommandGroupFilter", "RegexFilter"}
@@ -409,6 +411,8 @@ class HuajiPlugin(Star):
             slot = (origin, sender, "help")
         elif command in {"tickets", "news"} and argument == "文字":
             slot = (origin, sender, "text")
+        elif command == "detail":
+            slot = (origin, sender, "detail")
         wait = gate.enter(
             slot,
             sender,
@@ -440,18 +444,31 @@ class HuajiPlugin(Star):
                 return
             dispatched = time.perf_counter()
             # Send before returning, so stop_event cannot suppress the response.
-            if len(result) > 15000:
-                result = "结果超过单次回复上限，请缩小查询范围。"
-            result = safe_text(result)
-            for offset in range(0, len(result), 3000):
+            # The summary acknowledgement uses one of the five passive replies.
+            budget = 4 if command == "summary" else 5
+            parts = (
+                message_parts(safe_text(result), 3000)
+                if len(result) <= budget * 3000
+                else []
+            )
+            if len(parts) > budget:
+                parts = message_parts(safe_text(result), 3000, prefer_breaks=False)
+            if result and (not parts or len(parts) > budget):
+                parts = ["结果超过单次回复上限，请缩小查询范围。"]
+            for part in parts:
                 if can_send and not can_send():
                     return
-                if len(result) <= 3000 and await send_rich(
-                    event, command, result, getattr(runtime, "documents", None)
+                if len(parts) == 1 and await send_rich(
+                    event, command, part, getattr(runtime, "documents", None)
                 ):
                     break
-                reply = event.plain_result(result[offset : offset + 3000])
-                if command != "ai" or "\n参考资料" in result:
+                reply = event.plain_result(part)
+                if (
+                    command != "ai"
+                    or len(parts) > 1
+                    or "\n参考资料" in part
+                    or part.endswith(FORECAST_CREDIT)
+                ):
                     reply = reply.use_markdown(False)
                 await event.send(reply)
             logger.info(

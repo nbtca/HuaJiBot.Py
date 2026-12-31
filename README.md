@@ -65,7 +65,9 @@ HuaJiBot.Py 把 [HuaJiBot.NET](https://github.com/nbtca/HuaJiBot.NET) 的业务�
 
 只有开启群聊记录的群才显示总结。能查工单的群会显示“查看工单”。开通个人登录后，同一行还会出现“个人查询”。Minecraft 群的常用操作以查询在线玩家和转发设置为主。
 
-查协会资料时，可以点文档标题读原文，也可以点“追问”，在输入框里补上问题。QQ 会尝试引用刚才的答复。若客户端没带上原文，请手动引用或把问题写完整。手动查询的日报按栏目显示。定时日报保留文字版，早报和工单列表继续用图卡。
+点日程列表里的序号可以查看那一项的详情。查协会资料时，可以点文档标题读原文，也可以点“追问”，在输入框里补上问题。QQ 会尝试引用刚才的答复。若客户端没带上原文，请手动引用或把问题写完整。
+
+手动查询的日报按栏目显示。定时日报保留文字版。看不清图卡时，可以直接发 `/早报 文字` 或 `/工单 文字`，无需等待图卡查询的冷却时间。图卡最多展示 12 张工单，文字版可以查看其余工单。
 
 这些入口使用 QQ 的[自定义 Markdown](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/type/markdown.html) 和[输入框指令](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/trans/text-chain.html)。群聊里由用户确认发送，无需申请[独立按钮模板](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/trans/msg-btn.html)。若 QQ 明确拒绝原生 Markdown，机器人会改发纯文本。没看到快捷入口时，仍可手动输入命令。
 

@@ -1,10 +1,12 @@
 """Render optional QQ Markdown without turning quoted material into actions."""
 
+import json
 import re
 import secrets
 from urllib.parse import quote
 
 from .repair_access import PREFIX
+from .weather import FORECAST_CREDIT
 
 _SOURCE = re.compile(r"https://docs\.nbtca\.space/[\w/-]+")
 _LOGIN = re.compile(r"https://[a-zA-Z0-9.:-]+/saturday/login\?request=[\w-]+")
@@ -36,6 +38,37 @@ def _sections(text):
     return re.sub(r"(?m)^• ", "- ", text)
 
 
+def _schedule(text):
+    heading, _, listing = text.partition("\n")
+    blocks, _, hint = listing.rpartition("\n\n")
+    match = re.fullmatch(r"发送「日程详情 序号( -?\d{1,3})?」查看详细信息", hint)
+    if not match or not re.fullmatch(r"(?:近|过去)\d{1,3}周的日程：", heading):
+        return None
+    rows = ["**" + heading[:-1] + "**\n点序号填入详情命令。"]
+    for index, block in enumerate(blocks.split("\n\n"), 1):
+        label = f"#{index}"
+        if not block.startswith(label + " "):
+            return None
+        link = _input(f"/日程详情 {index}{match[1] or ''}", label)
+        body = block.removeprefix(label).replace("\n    ", "\n")
+        rows.append(link + _without_links(body))
+    return "\n\n".join(rows)
+
+
+def _weather(text):
+    head, _, body = text.removesuffix("\n" + FORECAST_CREDIT).partition("\n")
+    if not re.fullmatch(r"[\u3400-\u9fff]{2,8}天气（北京时间）", head):
+        return None
+    if not re.fullmatch(r"[\u3400-\u9fff0-9:°C ().，。～（）%\n-]+", body):
+        return None
+    body = body.replace("，单小时", "。\n单小时")
+    return (
+        f"**{head}**\n\n{body}\n\n"
+        "[Open-Meteo](https://open-meteo.com/) · "
+        "[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · 已整理成中文"
+    )
+
+
 def _help(text):
     heading, *groups = text.split("\n\n")
     if not heading.endswith("群助手】"):
@@ -52,6 +85,8 @@ def _help(text):
 
 
 def _markdown(command, text, documents=None):
+    if command == "schedule":
+        return _schedule(text)
     if command == "help" and text.startswith("【"):
         return _help(text)
     if command == "repair" and text.startswith(PREFIX):
@@ -78,6 +113,8 @@ def _markdown(command, text, documents=None):
         head, _, body = text.partition("\n")
         return "## " + head + "\n\n" + _sections(_without_links(body))
     if command == "ai":
+        if text.endswith("\n" + FORECAST_CREDIT):
+            return _weather(text)
         body, sep, refs = text.rpartition("\n参考资料")
         if not sep:
             return None
@@ -106,6 +143,31 @@ def _markdown(command, text, documents=None):
     return None
 
 
+_FORMAT_ERRORS = {
+    304036: "无markdown模板权限",
+    40034011: "无效的markdown内容",
+    40034106: "消息不支持该指令类型",
+    40034108: "指令参数长度超限",
+    40034109: "指令参数解析失败",
+    40034124: "markdown消息参数错误",
+    40034127: "无markdown模板权限",
+}
+
+
+def _format_rejected(error):
+    # botpy may expose the QQ response as JSON or just the message field.
+    message = str(error).strip()
+    if message.startswith("{"):
+        try:
+            data = json.loads(message)
+        except json.JSONDecodeError:
+            return False
+        code = data.get("code")
+        return type(code) is int and code in _FORMAT_ERRORS
+    message = "".join(message.lower().split())
+    return message == "不允许发送原生markdown" or message in _FORMAT_ERRORS.values()
+
+
 async def send_rich(event, command, text, documents=None):
     """Use one passive reply. Fall back only when QQ explicitly rejects the format."""
     raw = getattr(event.message_obj, "raw_message", None)
@@ -126,7 +188,7 @@ async def send_rich(event, command, text, documents=None):
             markdown={"content": body},
         )
     except RuntimeError as error:
-        if "不允许发送原生 markdown" in str(error).lower():
+        if _format_rejected(error):
             return False
         raise
     if not isinstance(receipt, dict) or not receipt.get("id"):

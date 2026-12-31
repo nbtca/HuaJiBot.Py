@@ -5,6 +5,8 @@ import sqlite3
 import time
 from contextlib import contextmanager
 
+from .message_text import message_parts
+
 MARKER_RETENTION = 30 * 86400
 _PART_SIZE = 2500
 _HISTORY_LIMIT_ERROR = "当天消息数量超过安全上限，请缩小记录范围"
@@ -350,8 +352,8 @@ class State:
         ).fetchone():
             # A pending or failed tail may outlive the first part after pruning.
             return False
-        offsets = range(0, len(text), _PART_SIZE)
-        self._check_capacity(len(offsets), 1000)
+        parts = message_parts(text, _PART_SIZE)
+        self._check_capacity(len(parts), 1000)
         now = time.time()
         attachment = json.dumps(payload) if payload else None
         self.db.executemany(
@@ -360,13 +362,13 @@ class State:
                 (
                     f"{key}:{index}",
                     origin,
-                    text[offset : offset + _PART_SIZE],
+                    part,
                     due,
                     now,
                     attachment if index == 0 else None,
-                    key if len(offsets) > 1 else None,
+                    key if len(parts) > 1 else None,
                 )
-                for index, offset in enumerate(offsets)
+                for index, part in enumerate(parts)
             ),
         )
         if updates:

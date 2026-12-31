@@ -93,7 +93,7 @@ _PLACE = re.compile(
     rf"({_WHEN})?({'|'.join(_CITIES)})市?({_WHEN})?的?"
 )
 _SCOPE = "目前只能查部分国内城市今天、明天或今明两天的天气。请写一个城市名，例如“宁波明天天气”。"
-_CREDIT = "天气数据由 Open-Meteo 提供，已整理成中文。\nhttps://open-meteo.com/ CC BY 4.0 https://creativecommons.org/licenses/by/4.0/"
+FORECAST_CREDIT = "天气数据由 Open-Meteo 提供，已整理成中文。\nhttps://open-meteo.com/ CC BY 4.0 https://creativecommons.org/licenses/by/4.0/"
 
 
 def _number(value, low, high):
@@ -134,7 +134,7 @@ def _report(data, city, days, now):
         lines.append(
             f"{day}（{date:%m-%d}）{condition}，{low:g}～{high:g}°C，单小时降水概率最高 {rain:g}%。"
         )
-    return "\n".join([*lines, _CREDIT])
+    return "\n".join([*lines, FORECAST_CREDIT])
 
 
 async def weather_answer(services, text, now) -> str | None:
