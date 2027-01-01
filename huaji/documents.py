@@ -574,6 +574,23 @@ class Documents:
             or _question_key(query) in self._questions
         )
 
+    def guide_link(self, text):
+        match = re.fullmatch(r"(?:介绍一下\s*(.+)|(.+?)\s*是什么)", _question_key(text))
+        if not match:
+            return None
+        title = match[1] or match[2]
+        for page in self._pages:
+            if (
+                page.path.startswith(("about/", "tutorial/", "concepts/"))
+                and not page.path.endswith("/index.md")
+                and title == page.title.lower()
+                and public_title(page.title)
+            ):
+                return self.with_references(
+                    f"计协有一篇《{page.title}》，可以从这篇读起。", [page.url]
+                )
+        return None
+
     @property
     def available(self):
         return bool(self._files)
@@ -691,6 +708,9 @@ async def answer_question(runtime, generate, origin, text, prompt, **options):
     office = is_office_question(text)
     name = record_query(text)
     docs = getattr(runtime, "documents", None)
+    if docs and not _club_topic(text) and not docs.recognizes(text):
+        if guide := docs.guide_link(text):
+            return guide if runtime.allowed(origin) else None
     if (
         name
         and "@" not in text

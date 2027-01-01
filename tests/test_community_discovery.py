@@ -224,3 +224,26 @@ async def test_short_links_keep_required_path_placeholders(bot):
     await bot.dispatch("ai", "计协的短链接怎么用？", GROUP, "user")
     evidence = bot.generate.await_args.args[1]
     assert "link.nbtca.space/<路径>" in evidence and "Figure" not in evidence
+
+
+@pytest.mark.parametrize(
+    "text", ["介绍一下操作系统", "操作系统是什么？", "计协的操作系统是谁写的？"]
+)
+async def test_matching_an_exact_tutorial_title_never_searches_for_a_person(bot, text):
+    bot.runtime.documents.source.load.return_value = [
+        page("tutorial/os", "# 操作系统\n协会编写的入门资料。"),
+    ]
+    await bot.runtime._documents_tick(DAY)
+    answer = await bot.dispatch("ai", text, GROUP, "user")
+    assert "/tutorial/os" in answer and "任职" not in answer
+
+
+async def test_exact_guide_links_do_not_open_general_technology_chat(bot):
+    bot.runtime.documents.source.load.return_value = [
+        page("tutorial/os", "# 操作系统\n协会编写的入门资料。"),
+    ]
+    await bot.runtime._documents_tick(DAY)
+    answer = await bot.dispatch("ai", "介绍一下操作系统", GROUP, "user")
+    assert "计协" in answer and "《操作系统》" in answer
+    assert "NBTCA" in await bot.dispatch("ai", "帮我写一个操作系统", GROUP, "user")
+    bot.generate.assert_not_awaited()
