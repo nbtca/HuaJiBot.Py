@@ -5,6 +5,8 @@ import re
 import secrets
 from urllib.parse import quote
 
+from .ai_port import UNVERIFIED_QUOTE
+from .public_roles import NO_ACTIVITIES, quoted_subject
 from .repair_access import PREFIX
 from .weather import FORECAST_CREDIT
 
@@ -19,6 +21,7 @@ def safe_text(text):
 
 def _without_links(text):
     # QQ fetches Markdown images itself. Only the renderer may create a link.
+    text = re.sub(r"<(?=(?:https?://|mailto:))", "＜", text, flags=re.I)
     return re.sub(r"\](?=\s*[(\[:])", "］", text)
 
 
@@ -80,7 +83,7 @@ def _help(text):
         for item in items:
             label, _, cmd = item.partition("　")
             links.append(_input(cmd, label))
-        rows.append("　".join([f"**{title}**", *links]))
+        rows.append(f"**{title}**\n" + "　".join(links))
     return "\n\n".join(rows)
 
 
@@ -113,6 +116,8 @@ def _markdown(command, text, documents=None):
         head, _, body = text.partition("\n")
         return "## " + head + "\n\n" + _sections(_without_links(body))
     if command == "ai":
+        if text == UNVERIFIED_QUOTE:
+            return text + "\n\n" + _input("/问 ", "重新提问")
         if text.endswith("\n" + FORECAST_CREDIT):
             return _weather(text)
         english = "\nSources" in text and "\n参考资料" not in text
@@ -133,24 +138,30 @@ def _markdown(command, text, documents=None):
             if not label:
                 label = f"Source {i}" if english else f"原文 {i}"
             links.append(f"[{label}]({link})")
-        sources = "　".join(links)
+        sources = "\n".join(links)
         if lines[0]:
             sources = (
                 "Using the last saved copy.\n"
                 if english
                 else "资料更新失败，沿用上次的版本。\n"
             ) + sources
-        return (
-            _without_links(body)
-            + "\n\n"
-            + sources
-            + "　"
-            + (
-                _input("/ai ", "Follow up", reply=True)
-                if english
-                else _input("/问 ", "追问", reply=True)
-            )
+        actions = []
+        if not english and (subject := quoted_subject(body)):
+            if subject.isascii() and "维护者名单" not in body:
+                actions.append(_input(f"/问 {subject}维护了哪些文档", "维护的文档"))
+            elif (
+                not subject.isascii()
+                and NO_ACTIVITIES not in body
+                and len(body.splitlines()) == 1
+                and lines[1].endswith("/about/organization")
+            ):
+                actions.append(_input(f"/问 {subject}做过什么", "做过什么"))
+        actions.append(
+            _input("/ai ", "Follow up", reply=True)
+            if english
+            else _input("/问 ", "追问", reply=True)
         )
+        return "\n\n".join((_without_links(body), sources, "　".join(actions)))
     return None
 
 

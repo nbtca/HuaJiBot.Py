@@ -342,7 +342,10 @@ class HuajiPlugin(Star):
             )
             answer = await guarded_reply(text, generate, enabled=True)
             if answer and self._auto_reply_allowed(runtime, origin):
-                await event.send(event.plain_result(safe_text(answer)))
+                if not await send_rich(
+                    event, "ai", answer, getattr(runtime, "documents", None)
+                ):
+                    await event.send(event.plain_result(safe_text(answer)))
         except Exception as exc:
             logger.warning(f"滑稽自动回复失败：{type(exc).__name__}")
         finally:

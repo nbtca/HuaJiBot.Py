@@ -4,7 +4,7 @@ import re
 from datetime import datetime, timedelta
 
 from . import REVISION, VERSION
-from .ai_port import request_notice, response_notice
+from .ai_port import UNVERIFIED_QUOTE, request_notice, response_notice
 from .business import PORTAL_URL
 from .codex_reset import latest_reset
 from .documents import answer_question
@@ -121,6 +121,15 @@ class Commands:
                         ("宁波天气", "/问 今天宁波的天气怎么样？"),
                     ],
                     "/问 怎么加入计协？\n也可以用 /ai。想追问时，引用我的文字回复，再写新问题，比如 /问 要带什么？",
+                )
+                section(
+                    "社务",
+                    [
+                        ("预约维修", "/问 怎么预约维修？"),
+                        ("借教室", "/问 办讲座怎么借教室？"),
+                        ("活动报销", "/问 活动经费怎么报销？"),
+                    ],
+                    "/问 怎么预约维修？\n/问 办讲座怎么借教室？\n/问 活动经费怎么报销？",
                 )
             if self.config.get("calendar_enabled", True):
                 section(
@@ -281,7 +290,7 @@ class Commands:
             if result is not None:
                 return result if self.runtime.allowed(origin) else None
             if quote == "":
-                return "我没法核对这条引用。请在 /问 后面写出完整问题。"
+                return UNVERIFIED_QUOTE
             if quote and (notice := response_notice(quote) or request_notice(quote)):
                 return notice
             answer = await answer_question(
