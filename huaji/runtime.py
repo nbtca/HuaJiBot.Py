@@ -502,7 +502,7 @@ class Runtime:
             or cfg.get("ai_auto_reply_enabled")
             or cfg.get("summary", {}).get("enabled")
         ):
-            await self.documents.source.load(revalidate=True)
+            await self.documents.refresh()
 
     async def _history_tick(self, now):
         self.repairs.prune()

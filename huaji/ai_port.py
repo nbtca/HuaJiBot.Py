@@ -33,12 +33,23 @@ _UNSAFE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 
+UNVERIFIED_QUOTE = "我没法确认这条引用是谁发的。请在 /问 后写出完整问题。"
+PUBLIC_ACTIVITY = (
+    r"(?:在\s*(?:计协|协会|NBTCA)\s*)?"
+    r"(?:做[过了]什么|有(?:什么|哪些)贡献|负责什么|担任过?什么职务"
+    r"|(?:主?讲|分享)[过了]什么|(?:参与|参加)[过了]哪些(?:项目|活动)|维护[了过]?哪些文档)"
+)
+_PERSON_FOLLOWUP = re.compile(
+    rf"(?:那|所以)?(?:他|她|这位同学|这个账号|这个人)?(?:还|具体)?{PUBLIC_ACTIVITY}[啊呀呢吗]?"
+    r"|what (?:did|does|has|have) (?:he|she|they) (?:do|done|contribute|contributed|present|maintain)",
+    re.I,
+)
 _PERSON = re.compile(
     r"(?:(?:请问|请教一下|有人知道|你知道)[, ]*)?"
     r"(?:(?:计算机协会|计协|协会|NBTCA)\s*的\s*)?"
     r"(?:(?:谁是|who\s+is|(?:请|能否|能不能)?介绍一下)\s*([\u3400-\u9fff]{2,4}?)(?:同学)?"
     r"|([\u3400-\u9fff]{2,4}?)(?:同学)?\s*(?:是谁|是哪位|是什么人|(?:是|在|属于)哪个部门的?"
-    r"|在(?:计协|协会|NBTCA)(?:做过什么|负责什么|担任过?什么职务)))"
+    rf"|{PUBLIC_ACTIVITY}))"
     r"[啊呀呢吗]?",
     re.I,
 )
@@ -134,8 +145,25 @@ def _clean(text):
     )
 
 
+def person_followup(text: str, *, quoted_record=False) -> bool:
+    query = _clean(text)
+    return bool(_PERSON_FOLLOWUP.fullmatch(query)) or (
+        quoted_record
+        and bool(
+            re.fullmatch(
+                r"(?:请|能|可以|能不能)?再?(?:详细|具体)?(?:解释|讲讲|说说|说|介绍)(?:一下|一点)?吗?"
+                r"|还有呢|继续|tell me more|can you elaborate",
+                query,
+                re.I,
+            )
+        )
+    )
+
+
 def person_query(text: str) -> str | None:
     """Extract a name for a local public-record lookup, without inferring identity."""
+    if person_followup(text):
+        return None
     if match := _PERSON.fullmatch(_clean(text)):
         name = match[1] or match[2]
         if not _ROLE.search(name):

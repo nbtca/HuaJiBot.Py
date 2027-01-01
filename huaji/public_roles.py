@@ -13,6 +13,63 @@ _NUMBER = (
 _ORDINAL = rf"第?{_NUMBER}(?:[–至-]{_NUMBER})?届后?"
 _TERM = rf"{_ORDINAL}|现任|本届|这(?:一)?届|当前|现在|上任|上(?:一)?届|历届|\d{{4}}年|\d{{2,4}}级"
 _NAME = r"[\u3400-\u9fff]{2,4}?"
+_TABLE_TERM = r"\d{1,3}(?:[–-]\d{1,3})? *届后?"
+_LOGIN = r"[A-Za-z0-9-]{1,39}"
+_DAY = r"\d{4} *年 *\d{1,2} *月 *\d{1,2} *日"
+_UNCONFIRMED = re.compile(
+    r"待定|待核实|待确认|拟定|原定|延期|取消|撤销|未举办|未举行|未开讲|postponed|cancelled|canceled",
+    re.I,
+)
+NO_ACTIVITIES = "我没查到这个名字参与具体活动的记录。"
+_RECORD_LINE = re.compile(
+    r"(?:据《组织与沿革》，|《组织与沿革》把 \d+ 届（\d+ 年）列为本届。)"
+    rf"(?:({_NAME})是(?:计协 )?{_TABLE_TERM}副?会长(?:之一)?|{_TABLE_TERM}副?会长是({_NAME})"
+    rf"|{_TABLE_TERM}的“\w+”栏列的是({_NAME}))。"
+    rf"|《组织与沿革》中，({_NAME})列在“{_TABLE_TERM}”的“\w+”栏。"
+    rf"|{_DAY}的 [A-Z]+\d+ 讲座中，({_NAME})是主讲人(?:之一)?。"
+    rf"|{_DAY}，({_NAME})牵头举办了 [A-Z]+\d+ 讲座。"
+    rf"|{_DAY}，({_LOGIN}) 在 NWDC 分享了《[^》]+》。"
+    rf"|({_LOGIN}) 是 [^。]+ 的(?:主要维护者|贡献者)。"
+    rf"|《[^》]+》的维护者名单里有 ({_LOGIN})。"
+    rf"|({_LOGIN}) presented “[^”]+” at NWDC on [\d-]+\."
+    rf"|.+ lists ({_LOGIN}) as (?:its main maintainer|a contributor|a maintainer)\."
+)
+
+
+def quoted_subject(quote: str) -> str | None:
+    """Read a single subject from a verified record reply. An empty string means ambiguity."""
+    if not quote:
+        return None
+    body = re.split(
+        r"\n(?:参考资料|Sources)|\n\n(?=\[|资料更新失败|Using the last saved copy)|(?<=。)\s+组织与沿革\s+追问$",
+        quote.strip(),
+        maxsplit=1,
+    )[0].removesuffix("\n" + NO_ACTIVITIES)
+    subjects = set()
+    for line in body.splitlines():
+        if not line.strip():
+            continue
+        match = _RECORD_LINE.fullmatch(line.strip())
+        if not match:
+            if subjects or line.startswith(("据《组织与沿革》", "《组织与沿革》")):
+                return ""
+            return None
+        subjects.add(match[match.lastindex])
+    return subjects.pop() if len(subjects) == 1 else ""
+
+
+def record_focus(text: str) -> str:
+    if re.search(r"(?:讲|分享)[了过]|\bpresent\b", text, re.I):
+        return "talks"
+    if re.search(r"哪些文档|\bmaintain\b", text, re.I):
+        return "guides"
+    if "哪些项目" in text:
+        return "projects"
+    if re.search(
+        r"做[了过]|贡献|哪些活动|负责什么|\b(?:do|done|contributed?)\b", text, re.I
+    ):
+        return "activities"
+    return ""
 
 
 def _is_name(value):
@@ -41,9 +98,7 @@ def _offices(text):
     ]
     for row in reversed(rows):
         term = row[0]
-        if len(row) != len(header) or not re.fullmatch(
-            r"\d{1,3}(?:[–-]\d{1,3})? *届后?", term
-        ):
+        if len(row) != len(header) or not re.fullmatch(_TABLE_TERM, term):
             continue
         for role, people in zip(header, row, strict=True):
             if role in {"会长", "副会长", "开发", "维修", "宣传", "组织"}:
@@ -198,18 +253,35 @@ def _lectures(text: str, name: str):
     title = re.search(r"(?m)^# ([A-Z]+\d+)[ \t]*$", text)
     if not title:
         return
-    section = _section(text, r"办过的[^\n]*")
-    for day, speakers in re.findall(
-        r"(?m)^(\d{4} *年 *\d{1,2} *月 *\d{1,2} *日)那场[在，].*?。主讲(?:人)?[是为]([^，。\n]+)",
-        section,
-    ):
-        people = re.sub(r"[一二两三四五六七八九十\d]+位成员$", "", speakers)
+    for line in _section(text, r"办过的[^\n]*").splitlines():
+        day = re.match(_DAY, line)
+        if not day or _UNCONFIRMED.search(line):
+            continue
+        try:
+            when = date(*map(int, re.findall(r"\d+", day[0])))
+        except ValueError:
+            continue
+        if when > date.today():
+            continue
+        event = line[day.end() :]
+        if match := re.match(r"那场[在，].*?。主讲(?:人)?[是为]([^，。]+)", event):
+            people = re.sub(r"[一二两三四五六七八九十\d]+位成员$", "", match[1])
+        elif match := re.match(
+            rf"晚，会长({_NAME})牵头，请回[^。]+：({_NAME}、{_NAME}、{_NAME})。三人各讲一段",
+            event,
+        ):
+            if name == match[1]:
+                yield f"{day[0]}，{name}牵头举办了 {title[1]} 讲座。"
+                continue
+            people = match[2]
+        else:
+            continue
         if name in re.split(r"\s*、\s*", people):
             role = "主讲人之一" if "、" in people else "主讲人"
-            yield f"{day}的 {title[1]} 讲座中，{name}是{role}。"
+            yield f"{day[0]}的 {title[1]} 讲座中，{name}是{role}。"
 
 
-def public_roles(files: list[dict], name: str) -> list[tuple[str, str]]:
+def public_roles(files: list[dict], name: str, *, focus="") -> list[tuple[str, str]]:
     """Return at most three attributed facts for a complete name in public records."""
     if not _is_name(name):
         return []
@@ -229,7 +301,13 @@ def public_roles(files: list[dict], name: str) -> list[tuple[str, str]]:
             )
         else:
             lectures.extend((fact, path) for fact in _lectures(text, name))
-    return list(dict.fromkeys(positions + lectures))[:3]
+    if focus == "talks":
+        return [(fact, path) for fact, path in lectures if "主讲" in fact][:3]
+    if focus in {"projects", "guides"}:
+        return []
+    return list(dict.fromkeys(lectures + positions if focus else positions + lectures))[
+        :3
+    ]
 
 
 def _credit(people, login):
@@ -247,9 +325,10 @@ def _credit(people, login):
 def public_title(text: str) -> str | None:
     """Return a short, publishable title for a credit or a source link."""
     text = re.sub(r"\[([^]]+)\]\([^)]+\)", r"\1", text)
+    if _UNCONFIRMED.search(text):
+        return None
     if re.fullmatch(r"[\w .#+/·（）、，()—-]{1,80}", text) and not re.search(
-        r"\d{7}|https?|手机|电话|联系|微信号|QQ号|真名|姓名|学号|住址|宿舍号|身份证"
-        r"|待定|待核实|待确认|拟定|原定|延期|取消|撤销|未举办|未举行|未开讲|postponed|cancelled|canceled",
+        r"\d{7}|https?|手机|电话|联系|微信号|QQ号|真名|姓名|学号|住址|宿舍号|身份证",
         text,
         re.I,
     ):
@@ -284,7 +363,7 @@ def _talks(text, login, english):
             yield f"{when.year} 年 {when.month} 月 {when.day} 日，{speaker} 在 NWDC 分享了《{subject}》。"
 
 
-def contributions(files, login, *, english=False):
+def contributions(files, login, *, english=False, focus=""):
     """Read published credits by exact account without joining them to personal records."""
     login = login.lower()
     talks, projects, guides = [], [], []
@@ -331,4 +410,10 @@ def contributions(files, login, *, english=False):
                         else f"《{title}》的维护者名单里有 {account}。"
                     )
                     guides.append((fact, path))
+    if focus == "talks":
+        return talks[-2:]
+    if focus == "projects":
+        return projects[:2]
+    if focus == "guides":
+        return guides[:2]
     return list(dict.fromkeys(talks[-1:] + projects + guides))[:2]
