@@ -56,6 +56,9 @@
   "minecraft_servers": [],
   "minecraft_clients": [],
   "bridge_bindings": true,
+  "bridge_binding_verify": true,
+  "bridge_binding_code_expire": 300,
+  "bridge_binding_cooldown": 60,
   "bridge_skip_commands": true,
   "summary": {
     "enabled": false,

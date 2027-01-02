@@ -119,8 +119,12 @@ class Commands:
                         ("查看", "/我的绑定"),
                         ("解除", "/解绑"),
                     ],
-                    "/绑定 游戏ID（仅本群显示，未验证账号归属）\n"
-                    "/我的绑定、/解绑、/查绑定 @用户、/强制解绑 @用户（仅管理员）",
+                    (
+                        "/绑定 游戏ID [服务器名]，上线后查收私聊，用 /验证 六位验证码 确认角色。\n"
+                        if self.config.get("bridge_binding_verify", True)
+                        else "/绑定 游戏ID（仅本群显示，未验证账号归属）\n"
+                    )
+                    + "/我的绑定、/解绑、/查绑定 @用户、/强制解绑 @用户（仅管理员）",
                 )
         else:
             if self.config.get("ai_enabled", True):
@@ -188,20 +192,16 @@ class Commands:
             return "\n\n".join([*guide, MINECRAFT_HELP if minecraft else HELP])
         return "\n\n".join(menu)
 
-    def binding(self, command, argument, origin, sender):
+    async def binding(self, command, argument, origin, sender):
         if not self.config.get("bridge_bindings", True) or not self.minecraft_rules(
             origin
         ):
             return "本群未启用游戏 ID 绑定。"
         store = self.runtime.store
         if command == "bind":
-            if not re.fullmatch(r"[A-Za-z0-9_]{3,16}", argument):
-                return "用法：/绑定 游戏ID（3～16 位英文字母、数字或下划线）"
-            if store.bind_game_id(origin, sender, argument):
-                return f"已绑定 {argument}，仅用于本群转发显示，未验证账号归属。"
-            if current := store.game_id(origin, sender):
-                return f"你已绑定 {current}，更换前请先 /解绑。"
-            return "该游戏 ID 已被本群其他成员绑定。"
+            return await self.runtime.bindings.request(origin, sender, argument)
+        if command == "verify_binding":
+            return await self.runtime.bindings.verify(origin, sender, argument)
         target = sender
         if command in ("lookup_binding", "force_unbind"):
             if command == "force_unbind" and sender not in self.config.get(
@@ -214,9 +214,14 @@ class Commands:
         elif argument:
             return "用法：/解绑" if command == "unbind" else "用法：/我的绑定"
         if command in ("unbind", "force_unbind"):
-            if store.unbind_game_id(origin, target):
+            cancelled = self.runtime.bindings.cancel(origin, target)
+            if store.unbind_game_id(origin, target) or cancelled:
                 return "已解除本群游戏 ID 绑定。"
         elif name := store.game_id(origin, target):
+            if self.config.get("bridge_binding_verify", True) and not store.game_id(
+                origin, target, verified=True
+            ):
+                return f"待验证：{name}，请本人上线后发送 /绑定 {name}。"
             return f"本群已绑定的游戏 ID：{name}"
         return "尚未在本群绑定游戏 ID。"
 
@@ -238,7 +243,7 @@ class Commands:
             answer = await self.runtime.repairs.command(origin, sender, argument)
             return PREFIX + answer if answer else None
         if command in BINDINGS.values():
-            return self.binding(command, argument, origin, sender)
+            return await self.binding(command, argument, origin, sender)
         if command == "reset":
             return "用法：/codex" if argument else await latest_reset(self.services)
         if command == "news":

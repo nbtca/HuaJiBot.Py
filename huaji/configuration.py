@@ -61,6 +61,9 @@ DEFAULT_EXTENSIONS = {
     "minecraft_servers": [],
     "minecraft_clients": [],
     "bridge_bindings": True,
+    "bridge_binding_verify": True,
+    "bridge_binding_code_expire": 300,
+    "bridge_binding_cooldown": 60,
     "bridge_skip_commands": True,
     "summary": {
         "enabled": False,
@@ -129,6 +132,12 @@ def normalize(raw):
         extra["news"].pop("at", None)  # Legacy fixed broadcast time.
     extensions = deepcopy(DEFAULT_EXTENSIONS)
     _merge_extensions(extensions, extra)
+    for key, limit in (
+        ("bridge_binding_code_expire", 900),
+        ("bridge_binding_cooldown", 3600),
+    ):
+        if not 1 <= extensions[key] <= limit:
+            raise ValueError(f"Invalid setting: {key}")
     result.update(extensions)
     sessions = result.get("allowed_sessions", [])
     if not isinstance(sessions, list) or any(

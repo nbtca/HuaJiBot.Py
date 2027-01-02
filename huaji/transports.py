@@ -126,6 +126,7 @@ class MQClient:
         self.socket = None
         self.status = FeedStatus()
         self.pending = {}
+        self.binding_requests = {}
         self.server_count = 0
         self.roster_revision = 0
         self._queries = SharedTasks()
@@ -154,6 +155,9 @@ class MQClient:
                         await self._listen(ws)
                     finally:
                         self.socket = None
+                        for future in self.binding_requests.values():
+                            if not future.done():
+                                future.set_result("unavailable")
                         self.status.disconnected(time.time())
                         self.server_count = 0
                         await self._queries.cancel_all()
@@ -179,6 +183,14 @@ class MQClient:
                 if value["type"] == "active_clients_change":
                     self.roster_revision += 1
                     self.server_count = _minecraft_count(value.get("data"))
+                elif value["type"] == "binding_response":
+                    data = value.get("data")
+                    if isinstance(data, dict) and isinstance(
+                        data.get("request_id"), str
+                    ):
+                        future = self.binding_requests.get(data["request_id"])
+                        if future and not future.done():
+                            future.set_result(data.get("status"))
                 elif value["type"] == "get_player_list_response":
                     data = value.get("data")
                     if not isinstance(data, dict) or not isinstance(
@@ -215,6 +227,24 @@ class MQClient:
             raise ConnectionError("MQ disconnected")
         async with asyncio.timeout(MQ_SEND_TIMEOUT):
             await self.socket.send_json(value)
+
+    async def binding_request(self, name, request_id=None, ttl=None):
+        key = request_id or uuid.uuid4().hex
+        data = {"request_id": key, "player_name": name}
+        if ttl is not None:
+            data["ttl"] = ttl
+        future = asyncio.get_running_loop().create_future()
+        self.binding_requests[key] = future
+        try:
+            async with asyncio.timeout(5):
+                await self.send(
+                    packet("binding_code" if ttl is not None else "binding_probe", data)
+                )
+                return await future
+        except (OSError, TimeoutError, aiohttp.ClientError):
+            return "unavailable"
+        finally:
+            self.binding_requests.pop(key, None)
 
     async def query(self, timeout=10):
         try:

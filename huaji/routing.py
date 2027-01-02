@@ -8,6 +8,7 @@ from .services import WEEK_RANGE
 
 BINDINGS = {
     "绑定": "bind",
+    "验证": "verify_binding",
     "解绑": "unbind",
     "我的绑定": "my_binding",
     "查绑定": "lookup_binding",

@@ -13,6 +13,7 @@ from weakref import WeakValueDictionary
 from aiohttp import web
 
 from . import minecraft
+from .bindings import Bindings
 from .business import (
     active_tickets,
     github_targets,
@@ -81,6 +82,7 @@ class Runtime:
         data_path.mkdir(parents=True, exist_ok=True)
         self.store = State(data_path / "huaji.db")
         self.outbox = Outbox(self.store, self.allowed, self._deliver, log)
+        self.bindings = Bindings(self)
         self.minecraft = minecraft.MinecraftEvents(self.store, self.outbox)
         self.documents = Documents(
             DocumentSource(services.http if services else None, log)
@@ -388,6 +390,9 @@ class Runtime:
             if key in self.observed:
                 return
             self.observed[key] = now
+        parsed = parse_command(text)
+        if parsed and parsed[0] in BINDINGS.values():
+            return
         if record:
             self.store.record(
                 origin,
@@ -401,14 +406,17 @@ class Runtime:
             )
         if not self.bridges:
             return
-        parsed = parse_command(text)
-        if parsed and (
-            self.config.get("bridge_skip_commands", True)
-            or parsed[0] in BINDINGS.values()
-        ):
+        if parsed and self.config.get("bridge_skip_commands", True):
             return
         if self.config.get("bridge_bindings", True):
-            name = self.store.game_id(origin, sender) or name
+            name = (
+                self.store.game_id(
+                    origin,
+                    sender,
+                    verified=self.config.get("bridge_binding_verify", True),
+                )
+                or name
+            )
         await minecraft.forward(self.bridges, origin, sender, name, text, self.log)
 
     async def players(self, origin):

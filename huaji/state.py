@@ -46,19 +46,30 @@ class State:
             self.db.close()
             raise
 
-    def game_id(self, origin, sender):
+    def game_id(self, origin, sender, *, verified=False):
         row = self.db.execute(
-            "SELECT name FROM game_ids WHERE origin=? AND sender=?", (origin, sender)
+            "SELECT name FROM game_ids WHERE origin=? AND sender=? AND verified>=?",
+            (origin, sender, verified),
         ).fetchone()
         return row[0] if row else None
 
-    def bind_game_id(self, origin, sender, name):
+    def game_id_taken(self, origin, name, sender):
+        return bool(
+            self.db.execute(
+                "SELECT 1 FROM game_ids WHERE origin=? AND name=? AND sender<>?",
+                (origin, name, sender),
+            ).fetchone()
+        )
+
+    def bind_game_id(self, origin, sender, name, *, verified=False):
         with self.db:
             return (
                 self.db.execute(
-                    "INSERT INTO game_ids(origin,sender,name) VALUES (?,?,?) "
+                    "INSERT INTO game_ids(origin,sender,name,verified) VALUES (?,?,?,?) "
+                    "ON CONFLICT(origin,sender) DO UPDATE SET verified=1,name=excluded.name "
+                    "WHERE game_ids.name=excluded.name AND game_ids.verified=0 AND excluded.verified=1 "
                     "ON CONFLICT DO NOTHING",
-                    (origin, sender, name),
+                    (origin, sender, name, verified),
                 ).rowcount
                 == 1
             )
@@ -76,6 +87,12 @@ class State:
         self.db.execute("""CREATE TABLE IF NOT EXISTS game_ids (
             origin TEXT NOT NULL, sender TEXT NOT NULL, name TEXT NOT NULL COLLATE NOCASE,
             PRIMARY KEY(origin,sender), UNIQUE(origin,name))""")
+        if "verified" not in {
+            r[1] for r in self.db.execute("PRAGMA table_info(game_ids)")
+        }:
+            self.db.execute(
+                "ALTER TABLE game_ids ADD COLUMN verified INTEGER NOT NULL DEFAULT 0"
+            )
         self.db.execute("CREATE TABLE IF NOT EXISTS targets (origin TEXT PRIMARY KEY)")
         self.db.execute("""CREATE TABLE IF NOT EXISTS queue (
             id TEXT PRIMARY KEY, origin TEXT NOT NULL, text TEXT NOT NULL,

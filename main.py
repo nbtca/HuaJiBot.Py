@@ -413,7 +413,9 @@ class HuajiPlugin(Star):
         )
         gate = self.authorization_gate if authorization else self.gate
         slot = (origin, sender, argument.split()[0]) if authorization else origin
-        if command == "help":
+        if command in {"bind", "verify_binding"}:
+            slot = (origin, sender, command)
+        elif command == "help":
             # Opening help must not use or reset the next action's cooldown.
             slot = (origin, sender, "help")
         elif command in {"tickets", "news"} and argument == "文字":

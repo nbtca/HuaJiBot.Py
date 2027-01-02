@@ -532,6 +532,7 @@ async def test_game_bindings(tmp_path):
                 {"address": "wss://example.invalid", "groups": [{"session": ORIGIN}]}
             ],
             "bridge_skip_commands": False,
+            "bridge_binding_verify": False,
         }
     )
     cfg["admin_ids"] = ["admin"]

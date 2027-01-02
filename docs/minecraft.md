@@ -1,8 +1,20 @@
 # Minecraft 消息桥
 
-在启用消息桥的群内发送 `/绑定 HuaJi`，之后本群消息转发到各游戏服时，`sender_name` 使用该游戏 ID，未绑定时使用 QQ 显示名。`sender_id` 保持不变。游戏端需使用 `sender_name` 展示发言人。绑定仅为自报显示名，不验证账号归属，不能作为权限依据。
+## 群成员绑定游戏 ID
 
-每群内每人限绑一个 ID，允许 3～16 位英文字母、数字或下划线，忽略大小写判重。用 `/我的绑定` 查看，更换前先 `/解绑`。用 `/查绑定 @用户` 查询他人，`admin_ids` 中的管理员可用 `/强制解绑 @用户` 处理冒名占用。也可将 @用户 换为平台 UID。绑定存入 `huaji.db`，将 `extensions_json` 中的 `bridge_bindings` 设为 `false` 可停用并保留记录，默认开启。
+1. 进入游戏并完成登录。在已启用消息桥的 QQ 群发送 `/绑定 HuaJi`。如果多个服务器有同名在线玩家，使用 `/绑定 HuaJi 生电服` 或 `/绑定 HuaJi GTO`。
+2. 在游戏内查看私聊，保持在线，在原群用申请时的 QQ 发送 `/验证 123456`（换成实际的六位验证码）。仅在本人发起申请时操作。验证码会出现在 QQ 群里，插件不会把验证指令转入游戏或纳入群聊总结。
+3. 验证成功后，本群转发消息的 `sender_name` 使用该游戏 ID，`sender_id` 不变。未验证时使用 QQ 显示名。绑定存入 `huaji.db`，旧绑定保留为待验证，原用户再次发送 `/绑定 原游戏ID` 即可验证。
+
+每群每人限绑一个 ID，允许 3～16 位英文字母、数字或下划线，忽略大小写判重。用 `/我的绑定` 查看，`/解绑` 解除或取消申请。用 `/查绑定 @用户` 查询他人，`admin_ids` 中的管理员可用 `/强制解绑 @用户` 处理冒名占用。也可将 @用户 换为平台 UID。验证仅证明当时能够接收该角色的私聊。GTO 使用在线快照，未检查额外的登录认证。不要据此授予管理权限。
+
+### 运维配置
+
+在 `extensions_json` 中设置 `bridge_bindings` 启停功能，`bridge_binding_verify` 默认开启，显式设为 `false` 会允许不经验证直接绑定。验证码有效期 `bridge_binding_code_expire` 默认为 300 秒（1～900），发送冷却 `bridge_binding_cooldown` 默认为 60 秒（1～3600）。错误 5 次或插件重载后需重新申请。
+
+每条验证连接使用单独的服务器、互不重复的名称和两端一致的非空保密令牌。消息桥需响应 `binding_probe` 与 `binding_code`，按 `request_id` 关联 `binding_response`。不兼容的桥不会自动降级为直接绑定。验证码不经过消息队列，双方用令牌对 UTF-8 字符串 `huaji-binding-v1:{request_id}:{player_name}` 计算 HMAC-SHA256，前四字节按大端无符号数取模 1000000，左补零至六位。玩家名保留请求中的大小写。Fabric 使用 EasyAuth 检查登录，未装 EasyAuth 时只接受正版认证模式；GTO 的 queued 仅表示定向命令已写入控制台。
+
+## 服务器查询和转发
 
 `minecraft_enabled` 开启 Java 状态查询。多实例在 `extensions_json.minecraft_servers` 中配置查询列表，每项包含 `name` 和 `address`，例如 `{"name":"主服","address":"mc.example.com:25565"}`。`查询` 会分别显示各实例的在线人数，单个实例连接失败时仍显示其他实例的状态。原单实例 `minecraft_address` 配置继续可用。
 
