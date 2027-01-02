@@ -60,6 +60,7 @@ DEFAULT_EXTENSIONS = {
     },
     "minecraft_servers": [],
     "minecraft_clients": [],
+    "bridge_bindings": True,
     "bridge_skip_commands": True,
     "summary": {
         "enabled": False,

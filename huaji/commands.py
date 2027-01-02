@@ -9,7 +9,7 @@ from .business import PORTAL_URL
 from .codex_reset import latest_reset
 from .documents import answer_question
 from .repair_access import PREFIX, contains_repair
-from .routing import EVENTS, SUMMARY_DAYS, parse_detail, parse_weeks
+from .routing import BINDINGS, EVENTS, SUMMARY_DAYS, parse_detail, parse_weeks
 from .services import TZ, daily_schedule, detail_text, next_text, schedule_text
 from .summaries import SummaryError
 from .weather import weather_answer
@@ -111,6 +111,17 @@ class Commands:
 
         if minecraft:
             section("游戏", [("在线玩家", "/查询"), ("转发设置", "/事件")], "")
+            if self.config.get("bridge_bindings", True):
+                section(
+                    "游戏显示名",
+                    [
+                        ("绑定", "/绑定 游戏ID"),
+                        ("查看", "/我的绑定"),
+                        ("解除", "/解绑"),
+                    ],
+                    "/绑定 游戏ID（仅本群显示，未验证账号归属）\n"
+                    "/我的绑定、/解绑、/查绑定 @用户、/强制解绑 @用户（仅管理员）",
+                )
         else:
             if self.config.get("ai_enabled", True):
                 section(
@@ -177,6 +188,38 @@ class Commands:
             return "\n\n".join([*guide, MINECRAFT_HELP if minecraft else HELP])
         return "\n\n".join(menu)
 
+    def binding(self, command, argument, origin, sender):
+        if not self.config.get("bridge_bindings", True) or not self.minecraft_rules(
+            origin
+        ):
+            return "本群未启用游戏 ID 绑定。"
+        store = self.runtime.store
+        if command == "bind":
+            if not re.fullmatch(r"[A-Za-z0-9_]{3,16}", argument):
+                return "用法：/绑定 游戏ID（3～16 位英文字母、数字或下划线）"
+            if store.bind_game_id(origin, sender, argument):
+                return f"已绑定 {argument}，仅用于本群转发显示，未验证账号归属。"
+            if current := store.game_id(origin, sender):
+                return f"你已绑定 {current}，更换前请先 /解绑。"
+            return "该游戏 ID 已被本群其他成员绑定。"
+        target = sender
+        if command in ("lookup_binding", "force_unbind"):
+            if command == "force_unbind" and sender not in self.config.get(
+                "admin_ids", []
+            ):
+                return "只有机器人管理员可以强制解绑。"
+            if not re.fullmatch(r"[A-Za-z0-9_-]+", argument):
+                return "请 @一位群成员或提供其 UID。"
+            target = argument
+        elif argument:
+            return "用法：/解绑" if command == "unbind" else "用法：/我的绑定"
+        if command in ("unbind", "force_unbind"):
+            if store.unbind_game_id(origin, target):
+                return "已解除本群游戏 ID 绑定。"
+        elif name := store.game_id(origin, target):
+            return f"本群已绑定的游戏 ID：{name}"
+        return "尚未在本群绑定游戏 ID。"
+
     async def dispatch(
         self,
         command,
@@ -194,6 +237,8 @@ class Commands:
         if command == "repair":
             answer = await self.runtime.repairs.command(origin, sender, argument)
             return PREFIX + answer if answer else None
+        if command in BINDINGS.values():
+            return self.binding(command, argument, origin, sender)
         if command == "reset":
             return "用法：/codex" if argument else await latest_reset(self.services)
         if command == "news":

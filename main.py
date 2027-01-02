@@ -521,6 +521,14 @@ class HuajiPlugin(Star):
         async def reply_text(text):
             await event.send(event.plain_result(text).use_markdown(False))
 
+        if command in ("lookup_binding", "force_unbind"):
+            targets = [
+                str(part.qq)
+                for part in event.get_messages()
+                if isinstance(part, At) and str(part.qq) != str(event.get_self_id())
+            ]
+            if targets:
+                argument = targets[0] if len(targets) == 1 else ""
         return await self.commands.dispatch(
             command,
             argument,

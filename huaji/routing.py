@@ -6,7 +6,15 @@ from collections import OrderedDict
 
 from .services import WEEK_RANGE
 
+BINDINGS = {
+    "绑定": "bind",
+    "解绑": "unbind",
+    "我的绑定": "my_binding",
+    "查绑定": "lookup_binding",
+    "强制解绑": "force_unbind",
+}
 ALIASES = {
+    **BINDINGS,
     "codex": "reset",
     "codexreset": "reset",
     "早报": "news",

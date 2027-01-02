@@ -522,6 +522,52 @@ async def test_http_push_auth_scope_and_github_signature(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_game_bindings(tmp_path):
+    from huaji.commands import Commands
+    from huaji.routing import parse_command
+
+    cfg = config(
+        {
+            "minecraft_clients": [
+                {"address": "wss://example.invalid", "groups": [{"session": ORIGIN}]}
+            ],
+            "bridge_skip_commands": False,
+        }
+    )
+    cfg["admin_ids"] = ["admin"]
+    runtime = Runtime(cfg, None, tmp_path, AsyncMock(), AsyncMock(), lambda _: None)
+    commands = Commands(runtime, None)
+    client = SimpleNamespace(config=cfg["minecraft_clients"][0], send=AsyncMock())
+    runtime.bridges = [client]
+
+    async def send(text, user="u"):
+        return await commands.dispatch(*parse_command(text), ORIGIN, user)
+
+    assert "用法" in await send("/绑定 bad name")
+    assert "已绑定" in await send("/绑定 Player")
+    assert "先 /解绑" in await send("/绑定 Other")
+    assert "其他成员" in await send("/绑定 player", "v")
+    assert "Player" in await send("/我的绑定")
+    assert "Player" in await send("/查绑定 u", "v")
+    assert "管理员" in await send("/强制解绑 u", "v")
+    assert runtime.store.game_id("other", "u") is None
+    await runtime.observe(ORIGIN, "u", "QQ", "/绑定 Player", "1", NOW.timestamp())
+    await runtime.observe(ORIGIN, "u", "QQ", "hello", "2", NOW.timestamp())
+    client.send.assert_awaited_once()
+    data = client.send.await_args.args[0]["data"]
+    assert (data["sender_id"], data["sender_name"]) == ("u", "Player")
+    cfg["bridge_bindings"] = False
+    assert "未启用" in await send("/解绑")
+    await runtime.observe(ORIGIN, "u", "QQ", "hello", "3", NOW.timestamp())
+    assert client.send.await_args.args[0]["data"]["sender_name"] == "QQ"
+    cfg["bridge_bindings"] = True
+    assert "已解除" in await send("/强制解绑 u", "admin")
+    assert "已绑定" in await send("/绑定 player", "v")
+    assert "已解除" in await send("/解绑", "v")
+    await runtime.close()
+
+
+@pytest.mark.asyncio
 async def test_bridge_scope_filters_and_observer_do_not_use_llm(tmp_path):
     cfg = config(
         {

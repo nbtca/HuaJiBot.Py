@@ -46,7 +46,36 @@ class State:
             self.db.close()
             raise
 
+    def game_id(self, origin, sender):
+        row = self.db.execute(
+            "SELECT name FROM game_ids WHERE origin=? AND sender=?", (origin, sender)
+        ).fetchone()
+        return row[0] if row else None
+
+    def bind_game_id(self, origin, sender, name):
+        with self.db:
+            return (
+                self.db.execute(
+                    "INSERT INTO game_ids(origin,sender,name) VALUES (?,?,?) "
+                    "ON CONFLICT DO NOTHING",
+                    (origin, sender, name),
+                ).rowcount
+                == 1
+            )
+
+    def unbind_game_id(self, origin, sender):
+        with self.db:
+            return (
+                self.db.execute(
+                    "DELETE FROM game_ids WHERE origin=? AND sender=?", (origin, sender)
+                ).rowcount
+                == 1
+            )
+
     def _init_schema(self):
+        self.db.execute("""CREATE TABLE IF NOT EXISTS game_ids (
+            origin TEXT NOT NULL, sender TEXT NOT NULL, name TEXT NOT NULL COLLATE NOCASE,
+            PRIMARY KEY(origin,sender), UNIQUE(origin,name))""")
         self.db.execute("CREATE TABLE IF NOT EXISTS targets (origin TEXT PRIMARY KEY)")
         self.db.execute("""CREATE TABLE IF NOT EXISTS queue (
             id TEXT PRIMARY KEY, origin TEXT NOT NULL, text TEXT NOT NULL,

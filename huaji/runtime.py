@@ -29,7 +29,7 @@ from .health import Health
 from .news import News
 from .outbox import Outbox
 from .repair_access import RepairAccess
-from .routing import expire, parse_command
+from .routing import BINDINGS, expire, parse_command
 from .scheduler import CalendarReminders, Scheduler
 from .services import TZ
 from .shared_io import finish_write
@@ -399,10 +399,16 @@ class Runtime:
                 name,
                 text,
             )
-        if not self.bridges or (
-            self.config.get("bridge_skip_commands", True) and parse_command(text)
+        if not self.bridges:
+            return
+        parsed = parse_command(text)
+        if parsed and (
+            self.config.get("bridge_skip_commands", True)
+            or parsed[0] in BINDINGS.values()
         ):
             return
+        if self.config.get("bridge_bindings", True):
+            name = self.store.game_id(origin, sender) or name
         await minecraft.forward(self.bridges, origin, sender, name, text, self.log)
 
     async def players(self, origin):

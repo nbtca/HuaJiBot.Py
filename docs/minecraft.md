@@ -1,5 +1,9 @@
 # Minecraft 消息桥
 
+在启用消息桥的群内发送 `/绑定 HuaJi`，之后本群消息转发到各游戏服时，`sender_name` 使用该游戏 ID，未绑定时使用 QQ 显示名。`sender_id` 保持不变。游戏端需使用 `sender_name` 展示发言人。绑定仅为自报显示名，不验证账号归属，不能作为权限依据。
+
+每群内每人限绑一个 ID，允许 3～16 位英文字母、数字或下划线，忽略大小写判重。用 `/我的绑定` 查看，更换前先 `/解绑`。用 `/查绑定 @用户` 查询他人，`admin_ids` 中的管理员可用 `/强制解绑 @用户` 处理冒名占用。也可将 @用户 换为平台 UID。绑定存入 `huaji.db`，将 `extensions_json` 中的 `bridge_bindings` 设为 `false` 可停用并保留记录，默认开启。
+
 `minecraft_enabled` 开启 Java 状态查询。多实例在 `extensions_json.minecraft_servers` 中配置查询列表，每项包含 `name` 和 `address`，例如 `{"name":"主服","address":"mc.example.com:25565"}`。`查询` 会分别显示各实例的在线人数，单个实例连接失败时仍显示其他实例的状态。原单实例 `minecraft_address` 配置继续可用。
 
 消息互通使用 `minecraft_clients` 的连接和群规则。状态查询列表可以包含多个实例，按游戏侧接入的消息桥转发群聊和事件。消息桥客户端可填写 `name`，用于标识玩家详情所属实例。发往 QQ 群的事件以游戏端 `source.display_name` 为前缀。游戏端使用默认名 `Server` 时，优先显示该消息桥的 `name`。多个游戏服共用同一主题时，请为各服设置不同的显示名。
